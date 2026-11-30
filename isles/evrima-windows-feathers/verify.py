@@ -29,7 +29,7 @@ FILES = ['Engine.ini.tmpl', 'Game.ini.tmpl', 'start-evrima.ps1']
 # one line, on purpose -- see README.md "Scrubbed values". Updated for the pak
 # deploy lane (BUILD 39, #411): the DLL lane was replaced by the pak lane, the
 # sig-bypass drop was added, and Engine.ini now carries the mod's session block.
-WRAPPER_SHA = '6307ed1db67cd91b0b8e31cee6af0459fb163b035ebfcb826f3d17d39de834db'
+WRAPPER_SHA = 'c14c675fbecad06eba1668347d1c66d02b52c5755213dd5ba6df2337746ce268'
 
 egg = json.load(open(EGG, encoding='utf-8'))
 install = egg['scripts']['installation']['script']

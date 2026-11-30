@@ -98,7 +98,7 @@ $defaultClasses = @(
     'Tenontosaurus','Carnotaurus','Ceratosaurus','Deinosuchus','Dilophosaurus',
     'Herrerasaurus','Omniraptor','Pteranodon','Troodon','Beipiaosaurus','Gallimimus',
     'Diabloceratops','Triceratops','Allosaurus','Tyrannosaurus','Kentrosaurus',
-    'Austroraptor'
+    'Austroraptor','Oviraptor'
 )
 $cfg = @{
     ServerName            = 'Primal Heaven Evrima'
@@ -489,6 +489,34 @@ if ([string]::IsNullOrWhiteSpace($cfg.AISpawnInterval)) {
     $gi = $gi -replace "(?m)^\s*AISpawnInterval\s*=\s*\r?\n", ''
 }
 
+# GlobalAISpawnLimit, the game's own AI cap, follows the panel's "Most AI alive at once" (mod_settings.aiMaxCount).
+# The pak writes the same limit every minute as max(AIMaxCount - AI the spawner does not track, 1), so this line
+# holds it from boot and both carry one number. Never 0: the game reads 0 as no cap, the pak as almost no AI.
+# Only with our mod on: a server without it keeps the game's own default.
+$aiCap = $null; $aiCapWhy = 'our mod is off, so the game keeps its own default (no cap)'
+if ($phsk -and $env:ENABLE_PRIMAL_MOD -eq '1') {
+    $aiCapD = 0.0
+    if (-not (Has $ms 'aiMaxCount')) {
+        $aiCapWhy = 'no plane config this boot; the pak sets it a minute after boot'
+    } elseif (-not [double]::TryParse([string]$ms.aiMaxCount, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$aiCapD)) {
+        $aiCapWhy = "aiMaxCount '$($ms.aiMaxCount)' is not a number; the pak sets it a minute after boot"
+    } else {
+        $aiCap = [string][Math]::Max(1, [int][Math]::Floor($aiCapD))
+    }
+}
+if ($null -ne $aiCap) {
+    $gi = [regex]::Replace($gi, "(?mi)^[ \t]*GlobalAISpawnLimit[ \t]*=.*\r?\n", '')
+    $aiCapRe = New-Object System.Text.RegularExpressions.Regex('(?mi)^\[/script/theisle\.tigamesession\][ \t]*\r?\n')
+    if ($aiCapRe.IsMatch($gi)) {
+        $gi = $aiCapRe.Replace($gi, ('$0' + "GlobalAISpawnLimit=$aiCap`r`n"), 1)
+        Write-Host "(config) Game.ini: GlobalAISpawnLimit=$aiCap (Most AI alive at once)"
+    } else {
+        Write-Host "(config) Game.ini: WARNING no [/script/theisle.tigamesession] section - GlobalAISpawnLimit NOT set"
+    }
+} else {
+    Write-Host "(config) Game.ini: GlobalAISpawnLimit not set - $aiCapWhy"
+}
+
 # --- AI LEARNING (#1099) -----------------------------------------------------
 # The Isle ships this subsystem with every gate TRUE and the upload endpoint
 # baked at a third party (#877). Our servers point it at our own capture worker.
@@ -557,8 +585,7 @@ if ($aiOn -match '^(1|true|yes|on)$' -and $aiUpload -and $aiManifest) {
 }
 
 # Mass migration + patrol timing, fleet constants (Ice's ruling; BUGS #3328, #3362).
-# MassMigrationTime is set after the commban block: only a boot whose DLL starts the run's mass
-# itself may park the game's own check, or that server never gets a mass at all.
+# MassMigrationTime is set after the commban block, whose manifest decides whether it is parked.
 function Set-SessionKey([string]$ini, [string]$key, [string]$value) {
     $ini = [regex]::Replace($ini, "(?mi)^[ \t]*$([regex]::Escape($key))[ \t]*=.*\r?\n", '')
     $re = New-Object System.Text.RegularExpressions.Regex('(?mi)^\[/script/theisle\.tigamesession\][ \t]*\r?\n')
@@ -615,7 +642,7 @@ $modDefaults = [ordered]@{
     BodySweepList   = 'Triceratops'
     BodyHoldSec     = '10.0'
     BodySweepLiftZ  = '150000'
-    TreeKnockdownOn = 'False'
+    TreeKnockdownOn = 'True'
     AIMaxCount      = '40'
     SpeciesCapEvery = '30'
     # A168 (Ice 2026-09-21: "idk why we're even putting a cap in the first place") -
@@ -918,6 +945,21 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1' -and $phsk) {
     Write-Host "(config) Engine.ini: pak keys ForceDinoList=$pakForceDino $(($pakExtra.Keys | ForEach-Object { "$_=$($pakExtra[$_])" }) -join ' ')"
     # Rule 13: one line every boot, so no pick, the pick and a refused value never share a silence.
     Write-Host "(config) Engine.ini: AnimalRoster $animalRosterNote. The panel owns this key."
+
+    # Tree knockdown: the switch the pak reads (TreeKnockdownOn) also sets the game's own master cvar, which covers
+    # bumps, ability hits and destruction. Off renders ti.TreeDestruction.Enabled=0; on omits it (the game's default 1).
+    $eng = [regex]::Replace($eng, "(?mi)^[ \t]*ti\.TreeDestruction\.Enabled[ \t]*=.*\r?\n", '')
+    if ($pakExtra['TreeKnockdownOn'] -eq 'False') {
+        $treeRe = New-Object System.Text.RegularExpressions.Regex('(?mi)^\[ConsoleVariables\][ \t]*\r?\n')
+        if ($treeRe.IsMatch($eng)) {
+            $eng = $treeRe.Replace($eng, ('$0' + "ti.TreeDestruction.Enabled=0`r`n"), 1)
+            Write-Host "(config) Engine.ini: ti.TreeDestruction.Enabled=0 (Tree knockdown off: no tree falls or breaks)"
+        } else {
+            Write-Host "(config) Engine.ini: WARNING no [ConsoleVariables] section - tree knockdown NOT turned off"
+        }
+    } else {
+        Write-Host "(config) Engine.ini: tree knockdown on (the game's own default)"
+    }
 } else {
     Write-Host "(config) Engine.ini: no Primal session block (mod disabled or no PHSK_KEY)"
 }
@@ -1089,7 +1131,115 @@ $sbVerFile  = Join-Path $tmpl 'primal-sigbypass.version'
 $sbDll      = 'UniversalSigBypasser.asi'
 $sbSkip     = $null
 
+# ---------------------------------------------------------------------------
+# PAK GATE: the pak mounts only on a game build it is proven on.
+# The pak manifest's `gameBuilds` lists the Steam buildids the pak is proven on; ["*"] marks a lab
+# manifest that mounts on any build. A build not listed, a manifest with no list, or an install whose
+# build cannot be read boots this server VANILLA: the pak triplet moves to _primal/pak-held, the
+# bypass comes off, the log says why and the plane is told (`skipped` = the gate's code). A manifest
+# that lists this build mounts the pak again on the next boot, with no hand revert.
+# ⛔ ENABLE_PRIMAL_MOD=0 takes them off the same way: a pak left on disk mounts whenever the bypass is there.
+# ---------------------------------------------------------------------------
+$pakHeldDir   = Join-Path $tmpl 'pak-held'
+$pakProofFile = Join-Path $tmpl 'primal-pak.gamebuilds'
+$pakGateMark  = Join-Path $tmpl 'primal-pakgate.pending'
+$gameBid      = Read-ManifestBuildId (Join-Path $game 'steamapps\appmanifest_412680.acf')
+
+# $builds = $null when no list was read at all.
+function Get-PakGate([string]$gameBid, $builds) {
+    if ($null -eq $builds) { return @{ open = $false; code = 'pak_proof_missing'; why = 'the pak manifest lists no gameBuilds, so this pak is proven on no game build' } }
+    $list = @(@($builds) | ForEach-Object { ("" + $_).Trim() } | Where-Object { $_ })
+    if ($list -contains '*') { return @{ open = $true; code = 'any_build'; why = 'lab manifest: gameBuilds ["*"] mounts on any game build' } }
+    if (-not $gameBid) { return @{ open = $false; code = 'game_build_unknown'; why = "the installed game build could not be read from steamapps/appmanifest_412680.acf (pak proven on: $(EnvOr ($list -join ', ') 'none'))" } }
+    if ($list -contains $gameBid) { return @{ open = $true; code = 'proven'; why = "proven on game build $gameBid" } }
+    return @{ open = $false; code = 'pak_game_build_unproven'; why = "game build $gameBid is not one this pak is proven on ($(EnvOr ($list -join ', ') 'none'))" }
+}
+
+# Moves the pak triplet aside and removes the bypass; returns what it took off.
+function Hold-PrimalPak([string]$paksDir, [string]$binDirWin, [string]$heldDir, [string[]]$verFiles) {
+    $off = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $paksDir -Filter 'pakchunk50-Windows_P.*' -File -ErrorAction SilentlyContinue)) {
+        New-Item -ItemType Directory -Force -Path $heldDir | Out-Null
+        Move-Item -LiteralPath $f.FullName -Destination (Join-Path $heldDir $f.Name) -Force
+        $off += $f.Name
+    }
+    $asi = Join-Path $binDirWin 'UniversalSigBypasser.asi'
+    if (Test-Path -LiteralPath $asi) { Remove-Item -LiteralPath $asi -Force; $off += 'UniversalSigBypasser.asi' }
+    foreach ($v in $verFiles) { Remove-Item -LiteralPath $v -Force -ErrorAction SilentlyContinue }
+    $left = @(Get-ChildItem -LiteralPath $paksDir -Filter 'pakchunk50-Windows_P.*' -File -ErrorAction SilentlyContinue) + @(Get-ChildItem -LiteralPath $binDirWin -Filter 'UniversalSigBypasser.asi' -File -ErrorAction SilentlyContinue)
+    if ($left.Count) { throw "still on disk after the hold: $(($left | ForEach-Object { $_.Name }) -join ', ')" }
+    return $off
+}
+
+# The kept list describes the pak ON DISK, so it is written only once that pak is the manifest's.
+function Save-PakProof([string]$ver, $builds) {
+    if ($null -eq $builds) { return }
+    try { @{ version = $ver; gameBuilds = @($builds) } | ConvertTo-Json -Compress | Set-Content -Path $pakProofFile -Encoding ascii } catch { }
+}
+# The kept gameBuilds for pak $ver, or $null when none was kept for that version.
+function Read-PakProof([string]$ver) {
+    if (-not $ver) { return $null }
+    try { $k = Get-Content $pakProofFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { return $null }
+    if (("" + $k.version) -eq $ver -and $null -ne $k.gameBuilds) { return ,@($k.gameBuilds) }
+    return $null
+}
+
+$pm = $null; $pmWhy = ''; $pmVer = ''; $pmBuilds = $null
+$pakGate = @{ open = $false; code = 'mod_off'; why = 'ENABLE_PRIMAL_MOD != 1' }
 if ($env:ENABLE_PRIMAL_MOD -eq '1') {
+    $pakManifestUrl = EnvOr $env:PRIMAL_MOD_MANIFEST 'https://pub-fb6fdcc2ce914775ba41c9813f80dc10.r2.dev/primal-mod-evrima-pak/latest.json'
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        $pm = Invoke-RestMethod -Uri $pakManifestUrl -TimeoutSec 20
+    } catch { $pm = $null; $pmWhy = "$_" }
+    $proofFrom = 'the manifest'
+    $pmVer = if ($pm) { [string]$pm.version } else { '' }
+    if ($pm) {
+        $builds = if ($pm.PSObject.Properties.Name -contains 'gameBuilds') { @($pm.gameBuilds) } else { $null }
+        $pmBuilds = $builds
+    } else {
+        # Unreachable manifest: the list kept with the pak on disk still decides, never a guess.
+        $builds = $null; $proofFrom = 'no manifest and no kept list'
+        $haveVer = if (Test-Path $pakVerFile) { (Get-Content $pakVerFile -Raw).Trim() } else { '' }
+        try {
+            $kept = Get-Content $pakProofFile -Raw -ErrorAction Stop | ConvertFrom-Json
+            if ($haveVer -and ("" + $kept.version) -eq $haveVer -and $null -ne $kept.gameBuilds) { $builds = @($kept.gameBuilds); $proofFrom = "the list kept with pak $haveVer (manifest unreachable)" }
+        } catch { }
+    }
+    $pakGate = Get-PakGate $gameBid $builds
+    Write-Host "(pak-gate) game build $(EnvOr $gameBid 'UNKNOWN'), pak $(EnvOr $pmVer '?') from $proofFrom -> $(if ($pakGate.open) { 'MOUNT' } else { 'VANILLA' }) ($($pakGate.code)): $($pakGate.why)"
+}
+if (-not $pakGate.open) {
+    $heldOff = @(); $holdErr = ''
+    try { $heldOff = @(Hold-PrimalPak $paksDir $binDirWin $pakHeldDir @($pakVerFile, $sbVerFile)) } catch { $holdErr = "$_" }
+    if ($holdErr) { Write-Host "(pak-gate) *** HOLD FAILED: $holdErr - the pak may still mount on a game build it is not proven on" }
+    elseif ($heldOff.Count) { Write-Host "(pak-gate) took off: $($heldOff -join ', ') (pak triplet kept in _primal\pak-held)" }
+    if ($pakGate.code -ne 'mod_off') {
+        Write-Host '(pak-gate) ****************************************************************'
+        Write-Host "(pak-gate) *** BOOTING VANILLA ($($pakGate.code)): no telemetry, admin or storage this boot."
+        Write-Host '(pak-gate) ****************************************************************'
+    }
+    # mod_off is reported too: the plane must know the pak is off on purpose, or it restarts the server to bring it back.
+    try { Set-Content -Path $pakGateMark -Value $pakGate.code -Encoding ascii } catch { }
+    $gateReason = "$($pakGate.why)$(if ($holdErr) { "; HOLD FAILED: $holdErr" })"
+    Start-BootReport 'pakgate' @{ stage = 'inject'; game = 'evrima'; ok = $false; attempts = 0; skipped = $pakGate.code; reason = $gateReason; pid = $null; exePath = ''; dll = 'pakchunk50'; volume = $root; gameBuild = $gameBid; pakVersion = $pmVer } ''
+} elseif (Test-Path $pakGateMark) {
+    Start-BootReport 'pakgate' @{ stage = 'inject'; game = 'evrima'; ok = $true; attempts = 0; reason = "pak $pmVer $($pakGate.why)"; pid = $null; exePath = ''; dll = 'pakchunk50'; volume = $root; gameBuild = $gameBid; pakVersion = $pmVer } $pakGateMark
+}
+# Once the gate opens, a held triplet that is not the manifest's pak (by sha256) goes: the pak lane fetches the manifest's own.
+if ($pakGate.open -and $pm -and (Test-Path -LiteralPath $pakHeldDir)) {
+    $heldSame = $true
+    foreach ($fi in @($pm.files)) {
+        $h = Join-Path $pakHeldDir $fi.name
+        if (-not (Test-Path -LiteralPath $h) -or (Get-FileHash -LiteralPath $h -Algorithm SHA256).Hash.ToLower() -ne ("" + $fi.sha256).ToLower()) { $heldSame = $false; break }
+    }
+    if (-not $heldSame) {
+        try { Remove-Item -LiteralPath $pakHeldDir -Recurse -Force -ErrorAction Stop; Write-Host "(pak-gate) cleared _primal\pak-held: it held another pak than $pmVer" }
+        catch { Write-Host "(pak-gate) could not clear _primal\pak-held: $_" }
+    }
+}
+
+if ($pakGate.open) {
     $sbManifestUrl = EnvOr $env:PRIMAL_SIGBYPASS_MANIFEST 'https://pub-fb6fdcc2ce914775ba41c9813f80dc10.r2.dev/primal-sigbypass/latest.json'
     try {
         $ProgressPreference = 'SilentlyContinue'
@@ -1161,15 +1311,15 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1') {
     } elseif (Test-Path $sbMark) {
         Start-BootReport 'sigbypass' @{ stage = 'inject'; game = 'evrima'; ok = $true; attempts = 0; reason = "sigbypass v$($sm.version) in place, sha-verified"; pid = $null; exePath = ''; dll = $sbDll; volume = $root } $sbMark
     }
+} elseif ($env:ENABLE_PRIMAL_MOD -eq '1') {
+    Write-Host "(sigbypass) off: the pak gate holds the pak this boot ($($pakGate.code))"
 } else {
     Write-Host "(sigbypass) disabled (ENABLE_PRIMAL_MOD != 1)"
 }
 
-if ($env:ENABLE_PRIMAL_MOD -eq '1') {
-    $pakManifestUrl = EnvOr $env:PRIMAL_MOD_MANIFEST 'https://pub-fb6fdcc2ce914775ba41c9813f80dc10.r2.dev/primal-mod-evrima-pak/latest.json'
+if ($pakGate.open) {
     try {
-        $ProgressPreference = 'SilentlyContinue'
-        $pm = Invoke-RestMethod -Uri $pakManifestUrl -TimeoutSec 20
+        if (-not $pm) { throw "manifest unreachable ($pmWhy)" }
         $pakFiles = @($pm.files)
         if (-not $pakFiles -or $pakFiles.Count -lt 1) { throw 'manifest carries no files[]' }
 
@@ -1218,12 +1368,26 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1') {
                     Move-Item -Force (Join-Path $stage $fi.name) (Join-Path $paksDir $fi.name)
                 }
                 Set-Content -Path $pakVerFile -Value $pm.version -Encoding ascii
+                Save-PakProof ([string]$pm.version) $pmBuilds
                 Write-Host "(primal-pak) pak $($pm.version) ready ($($pm.build)) -> $paksDir"
+            } elseif ($haveVer -and $haveVer -ne [string]$pm.version) {
+                # The gate proved the manifest's pak; the older one still on disk mounts only on its own kept list.
+                $own = Get-PakGate $gameBid (Read-PakProof $haveVer)
+                if ($own.open) {
+                    Write-Host "(primal-pak) update discarded (a download or sha check failed) - pak $haveVer stays in use: its kept list says $($own.why)"
+                } else {
+                    Write-Host "(primal-pak) update discarded (a download or sha check failed) - pak $haveVer on disk is not proven on this game build ($($own.code)): holding it, VANILLA this boot"
+                    $holdErr = ''
+                    try { $heldOff = @(Hold-PrimalPak $paksDir $binDirWin $pakHeldDir @($pakVerFile, $sbVerFile)); Write-Host "(pak-gate) took off: $($heldOff -join ', ')" } catch { $holdErr = "$_"; Write-Host "(pak-gate) *** HOLD FAILED: $holdErr" }
+                    try { Set-Content -Path $pakGateMark -Value $own.code -Encoding ascii } catch { }
+                    Start-BootReport 'pakgate' @{ stage = 'inject'; game = 'evrima'; ok = $false; attempts = 0; skipped = $own.code; reason = "update to pak $($pm.version) failed; pak ${haveVer}: $($own.why)$(if ($holdErr) { "; HOLD FAILED: $holdErr" })"; pid = $null; exePath = ''; dll = 'pakchunk50'; volume = $root; gameBuild = $gameBid; pakVersion = $haveVer } ''
+                }
             } else {
                 Write-Host "(primal-pak) update discarded (a download or sha check failed) - keeping the existing pak (if any)"
             }
             Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
         } else {
+            Save-PakProof $haveVer $pmBuilds
             Write-Host "(primal-pak) up to date ($haveVer)"
         }
     } catch {
@@ -1235,6 +1399,8 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1') {
     if (-not $env:PHSK_KEY) {
         Write-Host "(primal-pak) WARNING: no PHSK_KEY set - the pak will load but cannot authenticate to the data plane"
     }
+} elseif ($env:ENABLE_PRIMAL_MOD -eq '1') {
+    Write-Host "(primal-pak) held by the pak gate ($($pakGate.code)) - VANILLA this boot"
 } else {
     Write-Host "(primal-pak) disabled (ENABLE_PRIMAL_MOD != 1)"
 }
@@ -1370,18 +1536,24 @@ if ($cbOn) {
     Write-Host "(commban) off (PRIMAL_COMMBAN != 1)"
 }
 
-# MassMigrationTime = 48 h (above every restart gap) only when THIS boot loads a commban.dll whose
-# mass rung (>= 1.3.0) starts the run's one mass; otherwise the game's own 12 h check stands.
-$cbMassVer = 0
-if ($cbReady -and $cm -and (('' + $cm.version) -match '^(\d+)\.(\d+)')) { $cbMassVer = [int]$Matches[1] * 1000 + [int]$Matches[2] }
-$giPath = Join-Path $cfgDir 'Game.ini'
-if ($cbMassVer -ge 1003) {
-    $gi = Set-SessionKey (Get-Content $giPath -Raw) 'MassMigrationTime' '172800'
-    Set-Content -Path $giPath -Value $gi -Encoding ascii
-    Write-Host "(config) Game.ini: MassMigrationTime=172800 - commban v$($cm.version) starts this run's mass itself"
-} else {
-    Write-Host "(config) Game.ini: MassMigrationTime left to the game (12 h) - no commban mass rung this boot (ready=$cbReady, v=$(if ($cm) { $cm.version } else { 'none' }))"
+# MassMigrationTime = seconds of uptime before each of the game's own mass checks. 172800 (48 h) parks it:
+# no fleet run lasts 48 h, so the game's own mass never starts. On 0.22.157 a mass shuts every other zone,
+# sanctuaries included, and they stay shut after it ends.
+# The plane may serve a per-server value (server_settings.massMigrationTime, whole seconds 3600-172800).
+# 172800 (a 48 h park) only when THIS boot loads a commban.dll whose manifest declares a live mass rung
+# (mass_rung: true): that DLL starts the run's mass itself.
+$massT = '172800'; $massWhy = 'fleet default, parked 48 h'
+if (Has $ss 'massMigrationTime') {
+    $pv = ('' + $ss.massMigrationTime).Trim()
+    if ($pv -match '^\d{4,6}$' -and [int]$pv -ge 3600 -and [int]$pv -le 172800) { $massT = $pv; $massWhy = 'the plane' }
+    else { Write-Host "(config) Game.ini: WARNING the plane's massMigrationTime '$pv' is refused (whole seconds 3600-172800); the fleet default stands" }
 }
+if ($cbReady -and $cm -and (Has $cm 'mass_rung') -and ($cm.mass_rung -eq $true)) { $massT = '172800'; $massWhy = "commban v$($cm.version) starts this run's mass itself" }
+$giPath = Join-Path $cfgDir 'Game.ini'
+$gi = Set-SessionKey (Get-Content $giPath -Raw) 'MassMigrationTime' $massT
+Set-Content -Path $giPath -Value $gi -Encoding ascii
+if ($gi -match "(?m)^MassMigrationTime=$massT\r?$") { Write-Host "(config) Game.ini: MassMigrationTime=$massT - $massWhy" }
+else { Write-Host "(config) Game.ini: WARNING MassMigrationTime NOT set (no [/script/theisle.tigamesession] section) - the game's own 12 h check applies" }
 
 # ---------------------------------------------------------------------------
 # primal-loader: THE GAME LOADS ITS OWN COMM-BAN DLL (A230, 2026-09-25).
