@@ -3,7 +3,8 @@
 
 The install script writes start-evrima.ps1 / Game.ini.tmpl / Engine.ini.tmpl from
 embedded base64. The loose copies next to this script exist only so those blobs
-are reviewable -- which is worth nothing if the two drift. Run this after any
+are reviewable -- which is worth nothing if the two drift. A blob is the loose
+file's ship copy (strip_comments.py: the wrapper without comments). Run this after any
 change to either representation.
 
     python isles/evrima-windows-feathers/verify.py
@@ -18,6 +19,8 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from strip_comments import ship_copy  # noqa: E402  the egg ships the wrapper without comments
 EGG = os.path.join(HERE, 'egg-evrima-windows-feathers.json')
 INSTALL = os.path.join(HERE, 'install.ps1')
 # order matters: this is the order the install script writes them
@@ -26,7 +29,7 @@ FILES = ['Engine.ini.tmpl', 'Game.ini.tmpl', 'start-evrima.ps1']
 # one line, on purpose -- see README.md "Scrubbed values". Updated for the pak
 # deploy lane (BUILD 39, #411): the DLL lane was replaced by the pak lane, the
 # sig-bypass drop was added, and Engine.ini now carries the mod's session block.
-WRAPPER_SHA = '0171bd8f85707de6524ff9a1a47e5567521b5993af226b8379b8f2d2d5e04563'
+WRAPPER_SHA = 'c14c675fbecad06eba1668347d1c66d02b52c5755213dd5ba6df2337746ce268'
 
 egg = json.load(open(EGG, encoding='utf-8'))
 install = egg['scripts']['installation']['script']
@@ -84,13 +87,13 @@ if len(success_lines) != 1:
 
 for name, b64 in zip(FILES, blobs):
     embedded = base64.b64decode(b64)
-    on_disk = open(os.path.join(HERE, name), 'rb').read()
+    on_disk = ship_copy(name, open(os.path.join(HERE, name), 'rb').read())
     sha = hashlib.sha256(on_disk).hexdigest()
     if embedded == on_disk:
         print(f'ok    {name:<18} {len(on_disk):>6} B  sha256={sha}')
     else:
         ok = False
-        print(f'FAIL  {name:<18} embedded blob != file on disk '
+        print(f'FAIL  {name:<18} embedded blob != ship copy of the file '
               f'({len(embedded)} B vs {len(on_disk)} B)')
 
 wrapper_sha = hashlib.sha256(
