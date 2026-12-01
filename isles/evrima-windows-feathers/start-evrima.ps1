@@ -440,6 +440,16 @@ if ($cfg.VipSteamIds.Count)   { foreach ($id in $cfg.VipSteamIds)   { $block.Add
 $classes = if ($cfg.AllowedClasses.Count) { $cfg.AllowedClasses } else { $defaultClasses }
 foreach ($c in $classes) { $block.Add("AllowedClasses=$c") }
 
+# The panel stop saves the world and exits the game over RCON (#5100), so RCON is always on. An owner who
+# left it off, blank or on the placeholder gets a per-boot random password that nobody else holds.
+if ($cfg.RconEnabled -ne 'True' -or [string]::IsNullOrWhiteSpace($cfg.RconPassword) -or $cfg.RconPassword -eq 'CHANGEME') {
+    $rb = New-Object byte[] 24
+    (New-Object Security.Cryptography.RNGCryptoServiceProvider).GetBytes($rb)
+    $cfg.RconPassword = ([BitConverter]::ToString($rb) -replace '-', '').ToLower()
+    $cfg.RconEnabled = 'True'
+    Write-Host "(stop) RCON was off or unset: on with a per-boot password, so a panel stop can save before the game exits"
+}
+
 $scalars = @{
     '{{ServerName}}'            = $cfg.ServerName
     '{{MaxPlayers}}'            = $cfg.MaxPlayers
@@ -2092,8 +2102,107 @@ function Show-BootReports {
     $script:bootReports = $left
 }
 
+# ---------------------------------------------------------------------------
+# PANEL STOP (#5100). feathers turns a signal stop (^C) into TerminateJobObject, a hard kill that can cut a
+# player save in half ("SQL save record and backup record are invalid" on the next boot). Egg 40's stop is
+# the COMMAND primal-stop: feathers writes it to this process's stdin, and the wrapper saves over RCON
+# (op 0x50), asks the game to exit (op 0x70 `exit`), and waits. Every outcome prints one (stop) line; a
+# path that falls back to the kill says so.
+# ---------------------------------------------------------------------------
+$stopVerb = 'primal-stop'
+$stopSaveWaitSec = 30
+$stopExitWaitSec = 90
+function Read-RconReply($stream, [int]$waitMs) {
+    $buf = New-Object byte[] 65535
+    $sb = New-Object Text.StringBuilder
+    $deadline = (Get-Date).AddMilliseconds($waitMs)
+    while ((Get-Date) -lt $deadline) {
+        if ($stream.DataAvailable) {
+            $n = $stream.Read($buf, 0, $buf.Length)
+            if ($n -le 0) { break }
+            [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $n))
+            Start-Sleep -Milliseconds 200
+            if (-not $stream.DataAvailable) { break }
+        } else { Start-Sleep -Milliseconds 100 }
+    }
+    return ($sb.ToString() -replace "`0", ' ').Trim()
+}
+function Open-Rcon([string]$rhost, [int]$port, [string]$password) {
+    $c = New-Object Net.Sockets.TcpClient
+    $ar = $c.BeginConnect($rhost, $port, $null, $null)
+    if (-not $ar.AsyncWaitHandle.WaitOne(3000)) { $c.Close(); throw "connect timed out" }
+    $c.EndConnect($ar)
+    $st = $c.GetStream()
+    $pkt = [byte[]](@(1) + [Text.Encoding]::UTF8.GetBytes($password) + @(0))
+    $st.Write($pkt, 0, $pkt.Length)
+    if ((Read-RconReply $st 5000) -notmatch 'Accepted') { $c.Close(); throw "login refused" }
+    return $c
+}
+function Send-Rcon($client, [int]$op, [string]$payload, [int]$waitMs) {
+    $st = $client.GetStream()
+    $pkt = [byte[]](@(2, $op) + [Text.Encoding]::UTF8.GetBytes($payload) + @(0))
+    $st.Write($pkt, 0, $pkt.Length)
+    return (Read-RconReply $st $waitMs)
+}
+function Stop-OwnGameHard($p, [string]$why) {
+    try { $p.Kill() } catch { Write-Host "(stop) *** the kill failed too: $($_.Exception.Message)" }
+    Dbg "panel stop: hard kill ($why)"
+}
+function Invoke-PanelStop($p) {
+    $t0 = Get-Date
+    $hosts = @('127.0.0.1')
+    if ($multihome -match '^\d{1,3}(\.\d{1,3}){3}$') { $hosts = @($multihome, '127.0.0.1') }
+    $client = $null; $why = @()
+    foreach ($h in $hosts) {
+        try { $client = Open-Rcon $h ([int]$env:SERVER_PORT_2) $cfg.RconPassword; break } catch { $why += "${h}: $($_.Exception.Message)" }
+    }
+    if (-not $client) {
+        Write-Host "(stop) *** RCON unreachable ($($why -join '; ')): the game was NOT saved, hard kill"
+        Stop-OwnGameHard $p 'rcon_unreachable'
+        return
+    }
+    try {
+        $saved = Send-Rcon $client 0x50 '' ($stopSaveWaitSec * 1000)
+        if ($saved) { Write-Host "(stop) save: $saved" } else { Write-Host "(stop) *** save sent, no reply in $stopSaveWaitSec s" }
+        [void](Send-Rcon $client 0x70 'exit' 1000)
+    } catch {
+        Write-Host "(stop) *** RCON failed mid-stop: $($_.Exception.Message)"
+    } finally { $client.Close() }
+    $deadline = (Get-Date).AddSeconds($stopExitWaitSec)
+    while (-not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500; $p.Refresh() }
+    $took = [int]((Get-Date) - $t0).TotalSeconds
+    if ($p.HasExited) { Write-Host "(stop) the game exited cleanly $took s after the panel stop" }
+    else {
+        Write-Host "(stop) *** the game was still running $stopExitWaitSec s after exit was asked: hard kill"
+        Stop-OwnGameHard $p 'exit_timeout'
+    }
+}
+$script:stdinReader = $null
+$script:stdinLine = $null
+try {
+    $script:stdinReader = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)
+    $script:stdinLine = $script:stdinReader.ReadLineAsync()
+    Write-Host "(stop) a panel stop ($stopVerb) saves and exits the game; a ^C stop is still a hard kill"
+} catch { Write-Host "(stop) *** stdin is not readable ($($_.Exception.Message)): a panel stop will be a hard kill" }
+function Read-PanelLine {
+    if (-not $script:stdinLine -or -not $script:stdinLine.IsCompleted) { return $null }
+    $line = $null
+    try { $line = $script:stdinLine.Result } catch { }
+    if ($null -eq $line) { $script:stdinLine = $null; return $null }
+    $script:stdinLine = $script:stdinReader.ReadLineAsync()
+    return $line.Trim()
+}
+
 $pos = 0
 while (-not $proc.HasExited) {
+    $panelLine = Read-PanelLine
+    if ($panelLine -eq $stopVerb) {
+        Write-Host "(stop) $(Get-Date -Format HH:mm:ss) panel stop: saving, then asking the game to exit"
+        Invoke-PanelStop $proc
+        break
+    } elseif ($panelLine) {
+        Write-Host "(console) a typed line was ignored: this console reaches the wrapper, not the game (only $stopVerb is read)"
+    }
     Show-InjectVerdict
     Show-SkipReport
     Show-BootReports
