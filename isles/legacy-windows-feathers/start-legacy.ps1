@@ -521,7 +521,8 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1') {
         $dataBase = EnvOr $env:PRIMAL_DATA_BASE 'https://data.primalhosted.com'
         $rtBase   = EnvOr $env:PRIMAL_RT_BASE   'https://rt.primalhosted.com'
         $sid = EnvOr $env:SERVER_NAME 'legacy'
-        $cfg = @(
+        # Not $cfg: that is the server-settings table the launch line reads (#5139).
+        $modCfg = @(
             '# Primal Hosted - auto-generated each boot from the server phsk_ key. Do not edit.',
             "command_poll_url=$dataBase/v1/commands",
             "command_key=$($env:PHSK_KEY)",
@@ -535,7 +536,7 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1') {
             "chat_capture_src=serversay",
             "chat_capture_debug=0"
         ) -join "`n"
-        Set-Content -Path (Join-Path $primalDir 'legacy_anticheat.cfg') -Value $cfg -Encoding ascii
+        Set-Content -Path (Join-Path $primalDir 'legacy_anticheat.cfg') -Value $modCfg -Encoding ascii
         Write-Host "(primal-mod) wrote legacy_anticheat.cfg (per-server key, poll=$dataBase/v1/commands)"
     } else {
         Write-Host "(primal-mod) no PHSK_KEY set - mod will run without a data-plane key"
