@@ -26,9 +26,9 @@
 #     server_settings contract test are asserted EQUAL to this line, so the three
 #     cannot drift apart silently. Edit the list here, then the code below, then
 #     the panel + plane in the same change. Keep it on ONE line; tests parse it.
-# PLANE_KEYS: serverName,maxPlayers,serverPasswordEnabled,serverPassword,adminSteamIds,enableGlobalChat,fallDamage,allowReplay,enableAi,legacyGameMode,legacyMap,legacyMotd,legacyDisabledDinos,legacyAllowChat,legacyNameTags,legacyGrowth,legacyTurnInPlace,legacyNesting,legacyScent,legacyAiMax,legacyAiRate,legacyAiPlayerSpawns,legacyDayLength,legacyDynamicTime,legacyStartingTime,legacyDeadBodyTime,legacyRespawnTime,legacyLogoutTime,legacyFootprintLifetime,legacyGroupingMod,legacyEnabledMods,legacyBattleye,legacyExperimental,legacyTag,legacyDiscord
+# PLANE_KEYS: serverName,maxPlayers,serverPasswordEnabled,serverPassword,adminSteamIds,enableGlobalChat,fallDamage,allowReplay,enableAi,legacyGameMode,legacyMap,legacyMotd,legacyDisabledDinos,legacyAllowChat,legacyNameTags,legacyGrowth,legacyTurnInPlace,legacyNesting,legacyScent,legacyAiMax,legacyAiRate,legacyAiPlayerSpawns,legacyDayLength,legacyDynamicTime,legacyStartingTime,legacyDeadBodyTime,legacyRespawnTime,legacyLogoutTime,legacyFootprintLifetime,legacyGroupingMod,legacyEnabledMods,legacyBattleye,legacyExperimental,legacyTag,legacyDiscord,legacyModIni
 #   - the 9 unprefixed keys are SHARED with the Evrima canon (same Game.ini
-#     meaning, same default); the 26 `legacy*` keys are Legacy-only and their
+#     meaning, same default); the 27 `legacy*` keys are Legacy-only and their
 #     plane defaults are byte-equal to the egg defaults below, so a server nobody
 #     has edited renders an IDENTICAL Game.ini from either rung.
 #   - legacyBattleye / legacyExperimental / legacyTag / legacyDiscord (2026-09-17, BUGS #2470,
@@ -117,6 +117,8 @@ $cfg = [ordered]@{
     Experimental      = Tri-Bool $env:EXPERIMENTAL
     ServerTag         = (EnvOr $env:SERVER_TAG '').Trim()
     ServerDiscord     = Discord-Code (EnvOr $env:SERVER_DISCORD '')
+    # A1285: the owner's own [/Game/...] mod sections, appended after ours. Plane only: no egg var.
+    ModIni            = ''
 }
 $gamePort  = EnvOr $env:SERVER_PORT '7777'
 $queryPort = EnvOr $env:SERVER_PORT_1 ([string]([int]$gamePort + 1))
@@ -192,7 +194,7 @@ function Take([string]$field, [string]$key, $value) {
     $oldS = if ($old -is [array]) { ($old -join ',') } else { [string]$old }
     $newS = if ($value -is [array]) { ($value -join ',') } else { [string]$value }
     $cfg[$field] = $value
-    if ($oldS -ne $newS -and $key -ne 'serverPassword' -and $key -ne 'adminSteamIds') { $script:overrode.Add("$key egg=[$oldS] plane=[$newS]") }
+    if ($oldS -ne $newS -and $key -ne 'serverPassword' -and $key -ne 'adminSteamIds' -and $key -ne 'legacyModIni') { $script:overrode.Add("$key egg=[$oldS] plane=[$newS]") }
 }
 if ($ss) {
     # shared keys (Evrima canon names)
@@ -247,6 +249,7 @@ if ($ss) {
     if (Has $ss 'legacyExperimental')      { Take 'Experimental'      'legacyExperimental'      (Tri-Bool $ss.legacyExperimental) }
     if (Has $ss 'legacyTag')               { Take 'ServerTag'         'legacyTag'               (('' + $ss.legacyTag).Trim()) }
     if (Has $ss 'legacyDiscord')           { Take 'ServerDiscord'     'legacyDiscord'           (Discord-Code ('' + $ss.legacyDiscord)) }
+    if (Has $ss 'legacyModIni')            { Take 'ModIni'            'legacyModIni'            ('' + $ss.legacyModIni) }
 
     Write-Host ("(config) canonical config {0} (players={1} mode={2} map={3} scope={4} updatedAt={5})" -f `
         $cfgSource.ToUpper(), $cfg.MaxPlayers, $cfg.GameMode, $cfg.Map, $canon.scope.server_settings, $canon.updatedAt)
@@ -319,6 +322,30 @@ if ($ss) {
     Write-Host "(admins) no served config - egg-var admin list only ($($adminsFallback.Count) ids)"
 }
 
+# A1285 - an owner's mod may need its own Game.ini section. Only [/Game/...] sections are taken, so no
+# line can land in (or reopen) the three sections above; the plane refuses the same shapes on write.
+# Any bad line drops the WHOLE block: dropping one header would move its keys into the section before it.
+function ModIni-Block([string]$text) {
+    $lines = @(("$text" -replace "`r", '') -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+    if ($lines.Count -eq 0) { return @{ lines = @(); why = '' } }
+    if ("$text".Length -gt 8192) { return @{ lines = @(); why = "over 8192 characters" } }
+    if ($lines.Count -gt 64) { return @{ lines = @(); why = "over 64 lines" } }
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i]; $n = $i + 1
+        if ($l.Length -gt 512) { return @{ lines = @(); why = "line ${n} is over 512 characters" } }
+        if ($l -cmatch '[^ -~]') { return @{ lines = @(); why = "line ${n} has a character that is not plain ASCII" } }
+        if ($l.StartsWith('[')) {
+            if ($l -notmatch '^\[/Game/[A-Za-z0-9_./-]+\]$') { return @{ lines = @(); why = "line ${n} is a section that is not [/Game/...]" } }
+        } elseif ($i -eq 0) {
+            return @{ lines = @(); why = "line 1 must be a [/Game/...] section" }
+        } elseif ($l -notmatch '^[+.!-]?[A-Za-z0-9_]+(\[[0-9]+\])?=') {
+            return @{ lines = @(); why = "line ${n} is not Key=Value" }
+        }
+    }
+    return @{ lines = $lines; why = '' }
+}
+$modIni = ModIni-Block $cfg.ModIni
+
 # ── RENDER Game.ini (Legacy schema: igamesession + Engine.GameSession + igamemode) ──
 New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
 $adminLines = if ($admins.Count) { ($admins | ForEach-Object { "ServerAdmins=$_" }) -join "`r`n" } else { 'ServerAdmins=' }
@@ -365,10 +392,19 @@ bServerDynamicTimeOfDay=$($cfg.DynamicTime)
 ServerDayLength=$($cfg.DayLength)
 $dinoLines
 "@
+if ($modIni.lines.Count) { $gi += "`r`n`r`n" + ($modIni.lines -join "`r`n") }
 Set-Content -Path (Join-Path $cfgDir 'Game.ini') -Value $gi -Encoding ascii
 $extraNames = @(); if ($cfg.Battleye -ne '') { $extraNames += 'battleye' }; if ($cfg.Experimental -ne '') { $extraNames += 'experimental' }; if ($cfg.ServerTag -ne '') { $extraNames += 'tag' }; if ($cfg.ServerDiscord -ne '') { $extraNames += 'discord' }
 $extraSay = if ($extraNames.Count) { ($extraNames -join '+') } else { 'none' }
 Write-Host "(config) rendered Legacy Game.ini from $cfgSource (players=$($cfg.MaxPlayers), mode=$($cfg.GameMode), admins=$($admins.Count) [$adminSource], disabled=$($cfg.DisabledDinos.Count), session-extras=$extraSay)"
+if ($modIni.why) {
+    Write-Host "(config) *** MOD INI LINES NOT APPENDED: $($modIni.why) - Game.ini carries none of the owner's mod lines ***"
+} elseif ($modIni.lines.Count) {
+    $modSecs = @($modIni.lines | Where-Object { $_.StartsWith('[') })
+    Write-Host "(config) mod ini: appended $($modIni.lines.Count) line(s) in $($modSecs.Count) section(s): $($modSecs -join ' ')"
+} else {
+    Write-Host "(config) mod ini: none set"
+}
 
 # ── MOTD (empty file = no MOTD popup; text = shown to players on join) ────────
 New-Item -ItemType Directory -Force -Path $savedDir | Out-Null

@@ -155,12 +155,15 @@ for v in egg["variables"]:
 # customer setting the wrapper takes from the plane has an egg fallback here, and vice versa.
 _wrapper_src = (here / "start-legacy.ps1").read_text(encoding="utf-8")
 _plane_keys = next(l for l in _wrapper_src.splitlines() if l.startswith("# PLANE_KEYS:")).split(":", 1)[1].strip().split(",")
-assert len(_plane_keys) == 35, f"PLANE_KEYS has {len(_plane_keys)} entries, expected 35 (9 shared + 26 legacy*, #2470 added 4) — update this builder deliberately"
+assert len(_plane_keys) == 36, f"PLANE_KEYS has {len(_plane_keys)} entries, expected 36 (9 shared + 27 legacy*, #2470 added 4, A1285 added 1) — update this builder deliberately"
 _customer_envs = {v["env_variable"] for v in egg["variables"] if v["env_variable"] not in ADMIN_ONLY}
-# 34 customer egg vars <-> 35 plane keys: serverPasswordEnabled has no egg var (an egg password is
-# simply set or empty). adminSteamIds <-> ADMIN_STEAM_IDS (the plane serves its union of three lists).
+# 34 customer egg vars <-> 36 plane keys. Two keys have no egg var: serverPasswordEnabled (an egg password is
+# simply set or empty) and legacyModIni (A1285: the owner's mod lines live only in the plane).
+# adminSteamIds <-> ADMIN_STEAM_IDS (the plane serves its union of three lists).
+PLANE_ONLY = {"serverPasswordEnabled", "legacyModIni"}
+assert PLANE_ONLY <= set(_plane_keys), sorted(PLANE_ONLY - set(_plane_keys))
 assert len(_customer_envs) == 34, sorted(_customer_envs)  # 30 + the four #2470 tri-state vars
-assert len(_plane_keys) - 1 == len(_customer_envs)
+assert len(_plane_keys) - len(PLANE_ONLY) == len(_customer_envs)
 
 out = here / "egg-isle-legacy.json"
 out.write_text(json.dumps(egg, indent=4), encoding="utf-8")
