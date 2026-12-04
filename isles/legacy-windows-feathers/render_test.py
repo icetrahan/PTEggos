@@ -15,6 +15,8 @@ Scenarios per server (egg env from legacy_env.json, secrets stripped):
   D  NEW wrapper, served JSON with the plane DEFAULTS (no backfill) -> shows what a
      missing backfill would change (evidence, not an assertion)
   E  NEW wrapper, served JSON where one value differs -> the diff line + Game.ini carry it
+  F  NEW wrapper, served legacyModIni (A1285)         -> the owner's [/Game/...] block is appended after our sections
+  G  NEW wrapper, served legacyModIni that is refused -> nothing appended, Game.ini == B, and the log SAYS so
 Exit 1 on any FAIL. Prints the verdict line last.
 """
 import io, json, os, shutil, subprocess, sys, tempfile
@@ -56,6 +58,7 @@ PLANE_DEFAULTS = {
     'legacyStartingTime': 341, 'legacyDeadBodyTime': 200, 'legacyRespawnTime': 30, 'legacyLogoutTime': 60,
     'legacyFootprintLifetime': 60, 'legacyGroupingMod': 'none', 'legacyEnabledMods': [],
     'legacyBattleye': '', 'legacyExperimental': '', 'legacyTag': '', 'legacyDiscord': '',   # #2470 tri-state, '' = line omitted
+    'legacyModIni': '',   # A1285: plane only, '' = nothing appended
 }
 # egg var -> (plane field, kind)
 EGG_TO_PLANE = {
@@ -112,6 +115,17 @@ def run(wrapper, env, extra_env, root):
             'ini': io.open(gi, encoding='ascii', errors='replace').read() if os.path.exists(gi) else None,
             'motd': io.open(motd, encoding='utf-8-sig').read() if os.path.exists(motd) else None, 'paks': paks}
 
+CR, LF = chr(13), chr(10)
+MOD_INI = '[/Game/Blueprints/GameModes/BP_GameMode_Modded.BP_GameMode_Modded_C]' + CR + LF + 'AdditionalPlayerControllerComponents=ThenyawCustomSky_Purple' + LF
+# each must append NOTHING: a key before any section, one of OUR sections, a /Script/ section, a bare word, a non-ASCII value
+MOD_INI_REFUSED = [
+    'ServerAdmins=76500000000000009',
+    LF.join(['[/script/theisle.igamesession]', 'ServerAdmins=76500000000000009']),
+    LF.join(['[/Game/Mods/X.X_C]', 'A=1', '[/Script/Engine.GameSession]', 'MaxPlayers=999']),
+    LF.join(['[/Game/Mods/X.X_C]', 'not a key value line']),
+    LF.join(['[/Game/Mods/X.X_C]', 'Name=caf' + chr(0xE9)]),
+]
+
 fails = []; n = 0
 def ok(c, m):
     global n; n += 1
@@ -135,8 +149,16 @@ for sid, s in ENVJ.items():
         row2['legacyBattleye'] = 'true'; row2['legacyExperimental'] = 'false'; row2['legacyTag'] = '0'; row2['legacyDiscord'] = 'https://discord.gg/noobz'   # #2470: set on E only
         je = os.path.join(td, 'edited.json'); json.dump(boot_config(row2, ['76500000000000001', '76500000000000002']), open(je, 'w'))
         E = run(NEW, env, {'PRIMAL_BOOT_CONFIG_FILE': je}, os.path.join(td, 'E'))
+        row3 = dict(row); row3['legacyModIni'] = MOD_INI
+        jf = os.path.join(td, 'modini.json'); json.dump(boot_config(row3, ['76500000000000001', '76500000000000002']), open(jf, 'w'))
+        os.makedirs(os.path.join(td, 'F')); F = run(NEW, env, {'PRIMAL_BOOT_CONFIG_FILE': jf}, os.path.join(td, 'F'))
+        G = []
+        for gi_, bad in enumerate(MOD_INI_REFUSED):
+            row4 = dict(row); row4['legacyModIni'] = bad
+            jg = os.path.join(td, 'bad%d.json' % gi_); json.dump(boot_config(row4, ['76500000000000001', '76500000000000002']), open(jg, 'w'))
+            os.makedirs(os.path.join(td, 'G%d' % gi_)); G.append(run(NEW, env, {'PRIMAL_BOOT_CONFIG_FILE': jg}, os.path.join(td, 'G%d' % gi_)))
 
-    for name, R in (('A', A), ('B', B), ('C', C), ('D', D), ('E', E)):
+    for name, R in [('A', A), ('B', B), ('C', C), ('D', D), ('E', E), ('F', F)] + [('G%d' % i, g) for i, g in enumerate(G)]:
         ok(R['rc'] == 0 and R['ini'] is not None, f'{name}: wrapper exited 0 and rendered Game.ini (rc={R["rc"]})')
     ok(A['ini'] == B['ini'], 'B == A: served (backfilled) row renders the SAME Game.ini as the old wrapper from egg vars')
     if A['ini'] != B['ini']:
@@ -160,6 +182,17 @@ for sid, s in ENVJ.items():
     ok(any('zzAnkyBonebreak' in p for p in E['paks']) and any('zUniversalGrouping' in p for p in E['paks']), 'E: the plane mod list drives the pak sync (Anky + Universal grouping installed)')
     ok(not any('EnhancedPara' in p for p in E['paks']), 'E: a mod dropped from the plane list is removed from Paks')
     ok('ServerAdmins=76500000000000001' in B['ini'], 'B: served admins rendered')
+    # A1285 - the owner's mod block: appended verbatim after our three sections, CRLF, nothing of ours changed
+    ok(F['ini'] is not None and F['ini'].startswith(B['ini'].rstrip(LF)), 'F: our three sections render exactly as in B, ahead of the mod block')
+    ok(F['ini'] is not None and F['ini'].rstrip(LF).endswith(LF.join(['', '', '[/Game/Blueprints/GameModes/BP_GameMode_Modded.BP_GameMode_Modded_C]', 'AdditionalPlayerControllerComponents=ThenyawCustomSky_Purple'])),
+       'F: the block is the last thing in Game.ini, after a blank line')
+    ok(F['ini'] is not None and sum(1 for l in F['ini'].splitlines() if l.startswith('[')) == 4, 'F: four sections (our three + the mod section)')
+    ok('mod ini: appended 2 line(s) in 1 section(s): [/Game/Blueprints/GameModes/BP_GameMode_Modded.BP_GameMode_Modded_C]' in F['out'], 'F: the log names what it appended')
+    ok('mod ini: none set' in B['out'], 'B: the log says no mod lines are set')
+    for i, g in enumerate(G):
+        ok(g['ini'] == B['ini'], f'G{i}: a refused block appends nothing (Game.ini == B): {MOD_INI_REFUSED[i][:40]!r}')
+        ok('MOD INI LINES NOT APPENDED' in g['out'], f'G{i}: the log SAYS the block was not appended')
+        ok('76500000000000009' not in (g['ini'] or '') and 'MaxPlayers=999' not in (g['ini'] or ''), f'G{i}: no refused line reached Game.ini')
     ok(f"map={env['MAP']} " in B['out'] and f"mode={env['GAME_MODE']} " in B['out'], 'B: the launch map + mode come from the served row (not in Game.ini - read off the config line)')
     ok(f"(render-only) done source=file map=" in B['out'], 'B: the render-only line reports its source')
     # D is evidence only
