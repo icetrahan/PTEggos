@@ -481,6 +481,52 @@ foreach ($mod in ($wantMods | Select-Object -Unique)) {
 }
 Write-Host "(mods) grouping=$grouping installed=[$($installed -join ', ')]"
 
+# ── OWNER MODS: the panel's queued remove/replace of a community's own pak, applied here because the game
+#    holds every mounted pak open while it runs. _owner_mods\queue.txt = one "remove|replace <base>" per line;
+#    a replace's new pair is staged beside it. A line that fails stays queued for the next boot and is said.
+#    wrapper.txt tells the panel this boot applies the queue, so any restart (not only the scheduled one) does.
+$ownerDir = Join-Path $root '_owner_mods'
+$ownerQueue = Join-Path $ownerDir 'queue.txt'
+New-Item -ItemType Directory -Force -Path $ownerDir | Out-Null
+Set-Content -LiteralPath (Join-Path $ownerDir 'wrapper.txt') -Value 'applies-queue 1' -Encoding ascii
+if (Test-Path -LiteralPath $ownerQueue) {
+    $keep = @(); $report = @()
+    foreach ($line in @(Get-Content -LiteralPath $ownerQueue)) {
+        $t = ('' + $line).Trim()
+        if (-not $t) { continue }
+        $op, $base = $t -split '\s+', 2
+        # the panel's own name rule (lib/owner-mods.ts checkName/isOurs): never a folder, never the game's or ours
+        if ($op -notin @('remove', 'replace') -or $base -notmatch '^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$' -or
+            $base -match '^(TheIsle-(Windows|Linux)Server([._]|$)|pakchunk\d|global\.)' -or $base -match 'primal') {
+            Write-Host "(owner-mods) REFUSED queue line '$t' (not a community mod name) - dropped"
+            $report += "refused $t"; continue
+        }
+        $pak = Join-Path $paksDir "$base.pak"; $sig = Join-Path $paksDir "$base.sig"
+        try {
+            if ($op -eq 'replace') {
+                $sPak = Join-Path $ownerDir "$base.pak"; $sSig = Join-Path $ownerDir "$base.sig"
+                if (-not (Test-Path -LiteralPath $sPak) -or -not (Test-Path -LiteralPath $sSig)) { throw 'the staged .pak/.sig are missing; the old version is left in place' }
+                Move-Item -LiteralPath $sPak -Destination $pak -Force -ErrorAction Stop
+                Move-Item -LiteralPath $sSig -Destination $sig -Force -ErrorAction Stop
+                if (-not (Test-Path -LiteralPath $pak) -or -not (Test-Path -LiteralPath $sig)) { throw 'the new files are not in Paks after the move' }
+            } else {
+                foreach ($f in @($pak, $sig)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop } }
+                if ((Test-Path -LiteralPath $pak) -or (Test-Path -LiteralPath $sig)) { throw 'the files are still in Paks after the delete' }
+            }
+            Write-Host "(owner-mods) $op $base - done"
+            $report += "done $op $base"
+        } catch {
+            Write-Host "(owner-mods) FAILED $op $base - $($_.Exception.Message) - kept for the next boot"
+            $report += "failed $op $base"; $keep += $t
+        }
+    }
+    if ($keep.Count) { [IO.File]::WriteAllText($ownerQueue, (($keep -join "`n") + "`n")) } else { Remove-Item -LiteralPath $ownerQueue -Force }
+    if ($report.Count) { Add-Content -LiteralPath (Join-Path $ownerDir 'applied.txt') -Value ($report | ForEach-Object { "$((Get-Date).ToUniversalTime().ToString('s'))Z $_" }) -Encoding ascii }
+    Write-Host "(owner-mods) queue: $(@($report | Where-Object { $_ -like 'done *' }).Count) done, $($keep.Count) kept, $(@($report | Where-Object { $_ -like 'refused *' }).Count) refused"
+} else {
+    Write-Host "(owner-mods) no queued change"
+}
+
 # render-only hook (local config/mod-sync tests): PRIMAL_RENDER_ONLY=1 -> stop here
 if ($env:PRIMAL_RENDER_ONLY -eq '1') { Write-Host "(render-only) done source=$cfgSource map=$map mode=$($cfg.GameMode) players=$($cfg.MaxPlayers) admins=$($admins.Count)[$adminSource] mods=[$($installed -join ', ')]"; exit 0 }
 

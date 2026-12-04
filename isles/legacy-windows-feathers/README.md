@@ -24,6 +24,7 @@ filenames existed nowhere in PTEggos.
 | `egg-isle-legacy.json` | the panel egg |
 | `PRIMAL_MOD_PIPELINE.md` | the mod/pak pipeline notes |
 | `test_mods.py`, `test_dll_pipeline.ps1` | pipeline tests |
+| `test_owner_mods.ps1` | the boot applies the panel's queued owner-mod remove/replace (`_owner_mods/queue.txt`) before the game starts; runs the wrapper's own lines |
 
 ## ⛔ Deliberately NOT imported
 
