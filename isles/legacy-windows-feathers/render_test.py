@@ -17,6 +17,8 @@ Scenarios per server (egg env from legacy_env.json, secrets stripped):
   E  NEW wrapper, served JSON where one value differs -> the diff line + Game.ini carry it
   F  NEW wrapper, served legacyModIni (A1285)         -> the owner's [/Game/...] block is appended after our sections
   G  NEW wrapper, served legacyModIni that is refused -> nothing appended, Game.ini == B, and the log SAYS so
+Then once: NEW wrapper run to its LAUNCH line, Primal mod on/off x Survival/Sandbox/a modded mode ->
+  the line carries the served ?game= and ?MaxPlayers= (#5139).
 Exit 1 on any FAIL. Prints the verdict line last.
 """
 import io, json, os, shutil, subprocess, sys, tempfile
@@ -199,6 +201,44 @@ for sid, s in ENVJ.items():
     changed = [l for l in D['ini'].splitlines() if l not in A['ini'].splitlines()]
     print(f'   D (plane DEFAULTS, no backfill) would change {len(changed)} Game.ini line(s) on this server: ' + '; '.join(changed[:6]))
     print('   B log tail:'); print('\n'.join('     ' + l for l in B['out'].splitlines() if l.startswith('(config)') or l.startswith('(admins)') or l.startswith('(mods)')))
+
+# Launch line (#5139): the wrapper runs PAST render-only to its launch line, mod on and off. The game
+# exe is an empty stand-in that cannot start, the mod and loader downloads point at a dead port, so
+# nothing is fetched or run; the `(start) ... launching:` line is printed before the exe is tried.
+MODDED = '/Game/Mods/Example/BP_GameMode_Example.BP_GameMode_Example_C'
+def launch_run(mode, mod_on, root):
+    env = dict(next(iter(ENVJ.values()))['env'])
+    env['GAME_MODE'] = 'Survival' if mode == 'Sandbox' else 'Sandbox'   # the served value must win over the egg var
+    if mode == MODDED: env['GAME_MODE'] = MODDED                       # a modded mode rides the egg var (the plane serves Survival|Sandbox)
+    row = backfilled_row(env); row['legacyGameMode'] = mode; row['maxPlayers'] = 37
+    os.makedirs(root, exist_ok=True)
+    jb = os.path.join(root, 'served.json'); json.dump(boot_config(row, ['76500000000000001']), open(jb, 'w'))
+    exe = os.path.join(root, 'server', 'TheIsle', 'Binaries', 'Win64', 'TheIsleServer-Win64-Shipping.exe')
+    os.makedirs(os.path.dirname(exe), exist_ok=True); open(exe, 'wb').close()
+    extra = {'PRIMAL_BOOT_CONFIG_FILE': jb, 'PRIMAL_RENDER_ONLY': '0', 'ENABLE_PRIMAL_MOD': '1' if mod_on else '0',
+             'PHSK_KEY': 'phsk_synthetic_not_a_real_key', 'PRIMAL_DATA_BASE': 'http://127.0.0.1:9', 'PRIMAL_RT_BASE': 'http://127.0.0.1:9',
+             'PRIMAL_MOD_MANIFEST': 'http://127.0.0.1:9/latest.json', 'PRIMAL_LOADER': '0', 'SERVER_PORT': '7777', 'SERVER_PORT_1': '7778'}
+    R = run(NEW, env, extra, root)
+    R['launch'] = next((l.split('launching: ', 1)[1].strip() for l in R['out'].splitlines() if '(start)' in l and 'launching: ' in l), None)
+    cfgf = os.path.join(root, '_primal', 'legacy_anticheat.cfg')
+    R['modcfg'] = io.open(cfgf, encoding='ascii').read() if os.path.exists(cfgf) else None
+    return R
+
+print('\n== launch line: mod on/off x game mode (#5139) ==')
+from concurrent.futures import ThreadPoolExecutor
+cases = [(m, on) for m in ('Survival', 'Sandbox', MODDED) for on in (False, True)]
+with tempfile.TemporaryDirectory() as td, ThreadPoolExecutor(len(cases)) as pool:
+    results = list(pool.map(lambda c: launch_run(c[0], c[1], os.path.join(td, f'L{cases.index(c)}')), cases))
+for (mode, on), R in zip(cases, results):
+    tag = f"mod {'on ' if on else 'off'} {mode.rsplit('.', 1)[-1]}"
+    ok(R['launch'] is not None, f'{tag}: the wrapper reached its launch line (rc={R["rc"]})')
+    if R['launch'] is None:
+        print('\n'.join('     ' + l for l in R['out'].splitlines()[-15:])); continue
+    print(f'   {tag}: {R["launch"]}')
+    ok(f'?game={mode}?' in R['launch'], f'{tag}: the launch line carries ?game={mode}')
+    ok('?MaxPlayers=37?' in R['launch'], f'{tag}: the launch line carries the served ?MaxPlayers=37')
+    if on: ok(R['modcfg'] is not None and 'command_key=phsk_synthetic_not_a_real_key' in R['modcfg'], f'{tag}: the mod config file is still written')
+    else: ok(R['modcfg'] is None, f'{tag}: no mod config file with the mod off')
 
 print(f'\nVERDICT: {n - len(fails)}/{n} passed' + ('' if not fails else ' — FAILS: ' + ' | '.join(fails)))
 sys.exit(1 if fails else 0)
