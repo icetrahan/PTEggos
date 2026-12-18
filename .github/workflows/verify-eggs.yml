@@ -42,6 +42,11 @@ jobs:
         run: |
           bash isles/evrima-linux/test_treeaicap.sh
           pwsh -NoProfile -File isles/evrima-windows-feathers/test_treeaicap.ps1
+      - name: both Evrima wrappers — the server list's Map text changes only with the map named at launch
+        if: always()
+        run: |
+          bash isles/evrima-linux/test_maplabel.sh
+          pwsh -NoProfile -File isles/evrima-windows-feathers/test_maplabel.ps1
       - name: egg 42 — the pak mounts only on a game build it is proven on
         if: always()
         run: bash isles/evrima-linux/test_pakgate.sh

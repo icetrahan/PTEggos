@@ -242,6 +242,7 @@ if ($canon -and $canon.config) { $ss = $canon.config.server_settings; $ms = $can
 function Has($o, [string]$n) { return ($null -ne $o) -and ($null -ne $o.PSObject.Properties[$n]) }
 function PsBool($v) { if ($v) { return 'True' } else { return 'False' } }
 
+$mapLabel = $null
 if ($ss) {
     if (Has $ss 'serverName')            { $cfg.ServerName            = [string]$ss.serverName }
     if (Has $ss 'maxPlayers')            { $cfg.MaxPlayers            = [string]$ss.maxPlayers }
@@ -279,6 +280,7 @@ if ($ss) {
     if (Has $ss 'useRegionSpawnCooldown') { $cfg.UseRegionSpawnCooldown = PsBool $ss.useRegionSpawnCooldown }
     if (Has $ss 'regionSpawnCooldownSeconds') { $cfg.RegionSpawnCooldownSeconds = [string]$ss.regionSpawnCooldownSeconds }
     if (Has $ss 'mapName')            { $cfg.MapName             = [string]$ss.mapName }
+    if (Has $ss 'browserMapLabel')    { $mapLabel            = $ss.browserMapLabel }
     if (Has $ss 'queueEnabled')       { $cfg.QueueEnabled        = PsBool $ss.queueEnabled }
     # Empty is NOT zero: it omits the Game.ini line so the game's own default stands.
     if (Has $ss 'aiSpawnInterval')    { $cfg.AISpawnInterval     = [string]$ss.aiSpawnInterval }
@@ -450,6 +452,22 @@ if ($cfg.RconEnabled -ne 'True' -or [string]::IsNullOrWhiteSpace($cfg.RconPasswo
     Write-Host "(stop) RCON was off or unset: on with a per-boot password, so a panel stop can save before the game exits"
 }
 
+# browserMapLabel: the Map text the game's server list shows. The game publishes Game.ini MapName as it is and
+# loads the map named on the launch line, so the text can differ from the map. Unset = MapName as before. Used
+# only on Gateway; a value that is not plain short text is refused and said. Never put it in mapName: the plane
+# reads that as the real map.
+$browserMap = $cfg.MapName
+if ($null -ne $mapLabel -and "$mapLabel" -ne '') {
+    if ($cfg.MapName -cne 'Gateway') {
+        Write-Host "(config) browserMapLabel IGNORED: the map is $($cfg.MapName), not Gateway"
+    } elseif ($mapLabel -isnot [string] -or $mapLabel -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9 ()._-]{0,31}\z') {
+        Write-Host "(config) browserMapLabel REFUSED: 1-32 letters, digits, spaces or ()._- only. The list shows $($cfg.MapName)"
+    } else {
+        $browserMap = $mapLabel
+        Write-Host "(config) server list Map text: '$browserMap' (the loaded map is still Gateway)"
+    }
+}
+
 $scalars = @{
     '{{ServerName}}'            = $cfg.ServerName
     '{{MaxPlayers}}'            = $cfg.MaxPlayers
@@ -481,7 +499,7 @@ $scalars = @{
     '{{UseRegionSpawning}}'     = $cfg.UseRegionSpawning
     '{{UseRegionSpawnCooldown}}' = $cfg.UseRegionSpawnCooldown
     '{{RegionSpawnCooldownSeconds}}' = $cfg.RegionSpawnCooldownSeconds
-    '{{MapName}}'               = $cfg.MapName
+    '{{MapName}}'               = $browserMap
     '{{QueueEnabled}}'          = $cfg.QueueEnabled
     '{{AISpawnInterval}}'       = $cfg.AISpawnInterval
     '{{GamePort}}'              = "$env:SERVER_PORT"    # game + query
