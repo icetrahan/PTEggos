@@ -1527,7 +1527,9 @@ if ($cbOn) {
                 "server_id = $($env:P_SERVER_UUID)",
                 'list_poll_interval_ms = 30000',
                 'heartbeat_interval_ms = 30000',
-                'echo = on'
+                'echo = on',
+                'patrol_credit = 0',
+                'patrol_keep = 0'
             ) -join "`n"
             Set-Content -Path $cbIni -Value $cbCfg -Encoding ascii
             $cbReady = $true
