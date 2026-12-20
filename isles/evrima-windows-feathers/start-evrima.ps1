@@ -98,7 +98,7 @@ $defaultClasses = @(
     'Tenontosaurus','Carnotaurus','Ceratosaurus','Deinosuchus','Dilophosaurus',
     'Herrerasaurus','Omniraptor','Pteranodon','Troodon','Beipiaosaurus','Gallimimus',
     'Diabloceratops','Triceratops','Allosaurus','Tyrannosaurus','Kentrosaurus',
-    'Austroraptor','Oviraptor'
+    'Austroraptor','Oviraptor','Baryonyx'
 )
 $cfg = @{
     ServerName            = 'Primal Heaven Evrima'
