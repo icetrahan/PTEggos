@@ -55,6 +55,7 @@ Those three are the images the Linux eggs build from. Push deliberately.
 | `test_panelstop.ps1` | runs the wrapper's real panel stop (save over RCON, exit, wait, kill only as a fallback) against a fake RCON, and its stdin reader under a real pipe (#5100) |
 | `test_bootreport.ps1` | runs the wrapper's real signature-bypass and server-binary lines; each failure reaches a local listener as a boot report (#4288, #4305) |
 | `test_animalroster.ps1` | runs the whole wrapper in render-only mode against a local stand-in for the plane and reads the Engine.ini the game would read (A431) |
+| `test_maplabel.ps1` | the same render-only run for `browserMapLabel`, the Map text the server list shows; `../evrima-linux/test_maplabel.sh` is the Linux half |
 | `test_regionspawn.ps1` | the same render-only run for the three region spawning keys in Game.ini (A836) |
 | `test_dltimeout.ps1` | runs the wrapper's real sigbypass + pak lines against a local server that never answers, stalls or trickles: each boot step returns inside its limit, keeps the old pak and names the file in `wrapper-debug.log` (#4275) |
 

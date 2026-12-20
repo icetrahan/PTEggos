@@ -42,6 +42,9 @@ jobs:
         run: |
           bash isles/evrima-linux/test_treeaicap.sh
           pwsh -NoProfile -File isles/evrima-windows-feathers/test_treeaicap.ps1
+      - name: egg 42 — the server list's Map text changes only with the map named at launch
+        if: always()
+        run: bash isles/evrima-linux/test_maplabel.sh
       - name: egg 42 — the pak mounts only on a game build it is proven on
         if: always()
         run: bash isles/evrima-linux/test_pakgate.sh
@@ -51,3 +54,13 @@ jobs:
       - name: egg 41 — Legacy (Windows / feathers)
         if: always()
         run: python .github/scripts/verify_legacy_egg.py
+
+  # The egg 40 half runs the whole wrapper, which needs Windows (and Windows PowerShell 5.1, what the servers run).
+  verify-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: egg 40 — the server list's Map text changes only with the map named at launch
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File isles/evrima-windows-feathers/test_maplabel.ps1
