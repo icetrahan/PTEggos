@@ -1537,6 +1537,11 @@ if ($cbOn) {
             Write-Host "(commban) DLL not in place (sha failures=$cbFailed) - NOT injecting this boot"
         } else {
             $cbBase = (EnvOr $env:PRIMAL_DATA_BASE 'https://data.primalhosted.com').TrimEnd('/')
+            # Prime condition 6 (visit four patrol zones): only commban counts it, and only a DLL whose manifest says so
+            # (`patrol: true`) does. 1.9.4 read the game's count at the wrong place (one zone gave the condition in ~40 s),
+            # so 12-19 wrote 0 here; 1.9.5 has the fix and its manifest says patrol. Any other manifest: off.
+            $cbPatrolV = if ($cm) { $cm.PSObject.Properties['patrol'] } else { $null }
+            $cbPatrol = if ($cbPatrolV -and ($cbPatrolV.Value -is [bool]) -and $cbPatrolV.Value) { '1' } else { '0' }
             $cbCfg = @(
                 '# Primal Hosted - auto-generated each boot from the server phsk_ key. Do not edit.',
                 '[commban]',
@@ -1546,12 +1551,12 @@ if ($cbOn) {
                 'list_poll_interval_ms = 30000',
                 'heartbeat_interval_ms = 30000',
                 'echo = on',
-                'patrol_credit = 0',
-                'patrol_keep = 0'
+                "patrol_credit = $cbPatrol",
+                "patrol_keep = $cbPatrol"
             ) -join "`n"
             Set-Content -Path $cbIni -Value $cbCfg -Encoding ascii
             $cbReady = $true
-            Write-Host "(commban) wrote commban.ini (keylen=$($phsk.Length), plane=$cbBase); inject armed=$cbReady"
+            Write-Host "(commban) wrote commban.ini (keylen=$($phsk.Length), plane=$cbBase, patrol=$cbPatrol from manifest v$($cm.version)); inject armed=$cbReady"
         }
     } catch {
         # Fail-soft: the server boots; comm-bans are not enforced this boot.
