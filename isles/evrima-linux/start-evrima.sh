@@ -885,7 +885,7 @@ fi
 # ---------------------------------------------------------------------------
 # RENDER Game.ini  (defaults byte-matched to egg 40's; THE DATA PLANE overrides)
 # ---------------------------------------------------------------------------
-DEFAULT_CLASSES="Dryosaurus,Hypsilophodon,Maiasaura,Pachycephalosaurus,Stegosaurus,Tenontosaurus,Carnotaurus,Ceratosaurus,Deinosuchus,Dilophosaurus,Herrerasaurus,Omniraptor,Pteranodon,Troodon,Beipiaosaurus,Gallimimus,Diabloceratops,Triceratops,Allosaurus,Tyrannosaurus,Kentrosaurus,Austroraptor,Oviraptor"
+DEFAULT_CLASSES="Dryosaurus,Hypsilophodon,Maiasaura,Pachycephalosaurus,Stegosaurus,Tenontosaurus,Carnotaurus,Ceratosaurus,Deinosuchus,Dilophosaurus,Herrerasaurus,Omniraptor,Pteranodon,Troodon,Beipiaosaurus,Gallimimus,Diabloceratops,Triceratops,Allosaurus,Tyrannosaurus,Kentrosaurus,Austroraptor,Oviraptor,Baryonyx"
 
 # THESE ARE FIRST-BOOT FALLBACKS, NOT THE SOURCE OF TRUTH. They are byte-matched
 # to egg 40's `$cfg` table AND to the plane's own
@@ -925,6 +925,7 @@ CFG_UseRegionSpawning="False"
 CFG_UseRegionSpawnCooldown="False"
 CFG_RegionSpawnCooldownSeconds="150"
 CFG_MapName="Gateway"
+BROWSER_MAP_LABEL=""
 CFG_QueueEnabled="True"
 CFG_AISpawnInterval=""
 CFG_AdminIds=""
@@ -967,6 +968,8 @@ if [ -n "$CANON" ]; then
     c_has server_settings useRegionSpawnCooldown && CFG_UseRegionSpawnCooldown=$(c_bool server_settings useRegionSpawnCooldown)
     c_has server_settings regionSpawnCooldownSeconds && CFG_RegionSpawnCooldownSeconds=$(c_str server_settings regionSpawnCooldownSeconds)
     c_has server_settings mapName               && CFG_MapName=$(c_str      server_settings mapName)
+    # A value that is not text becomes "?", which the check below refuses out loud.
+    BROWSER_MAP_LABEL=$(cj '.config.server_settings.browserMapLabel | if type == "string" then . elif . == null then empty else "?" end')
     c_has server_settings queueEnabled          && CFG_QueueEnabled=$(c_bool server_settings queueEnabled)
     # Empty is NOT zero: it omits the Game.ini line so the game's own default stands.
     c_has server_settings aiSpawnInterval       && CFG_AISpawnInterval=$(c_str server_settings aiSpawnInterval)
@@ -1067,6 +1070,25 @@ GSB_C=$(render_id_lines "AllowedClasses" "$CLASSES_RAW" "")
 GSB="$GSB_A"$'\n'"$GSB_V"$'\n'"$GSB_C"
 N_CLASSES=$(grep -c '^AllowedClasses=' <<<"$GSB" || true)
 
+# browserMapLabel: the Map text the game's server list shows. The game publishes Game.ini MapName as it is.
+# With no map on the launch line it also LOADS MapName, so a label without MAP_ARG boots the title map and the
+# server never lists (0.22.164, lab, 2026-12-16). The two are only ever set together; unset = nothing changes.
+# Used only on Gateway. Never put it in mapName: the plane reads that as the real map.
+BROWSER_MAP="$CFG_MapName"
+MAP_ARG=()
+map_label_ok() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9\ \(\)._-]{0,31}$ ]]; }
+if [ -n "$BROWSER_MAP_LABEL" ]; then
+    if [ "$CFG_MapName" != "Gateway" ]; then
+        warn "browserMapLabel IGNORED: the map is $CFG_MapName, not Gateway"
+    elif ! map_label_ok "$BROWSER_MAP_LABEL"; then
+        warn "browserMapLabel REFUSED: 1-32 letters, digits, spaces or ()._- only. The list shows $CFG_MapName"
+    else
+        BROWSER_MAP="$BROWSER_MAP_LABEL"
+        MAP_ARG=("/Game/TheIsle/Maps/Game/Gateway/Gateway")
+        log "server list Map text: '$BROWSER_MAP' (the launch line names Gateway)"
+    fi
+fi
+
 GI=$(cat "$PRIM/Game.ini.tmpl") || refuse template_missing "Game.ini.tmpl missing from _primal/ (reinstall the egg)"
 GI=${GI//'{{ServerName}}'/$CFG_ServerName}
 GI=${GI//'{{MaxPlayers}}'/$CFG_MaxPlayers}
@@ -1098,7 +1120,7 @@ GI=${GI//'{{EnablePatrolZones}}'/$CFG_EnablePatrolZones}
 GI=${GI//'{{UseRegionSpawning}}'/$CFG_UseRegionSpawning}
 GI=${GI//'{{UseRegionSpawnCooldown}}'/$CFG_UseRegionSpawnCooldown}
 GI=${GI//'{{RegionSpawnCooldownSeconds}}'/$CFG_RegionSpawnCooldownSeconds}
-GI=${GI//'{{MapName}}'/$CFG_MapName}
+GI=${GI//'{{MapName}}'/$BROWSER_MAP}
 GI=${GI//'{{QueueEnabled}}'/$CFG_QueueEnabled}
 GI=${GI//'{{AISpawnInterval}}'/$CFG_AISpawnInterval}
 GI=${GI//'{{GamePort}}'/$GAME_PORT}
@@ -1749,7 +1771,7 @@ if [ -f "$REFUSED_MARK" ]; then
 fi
 
 log "start: launching on port $GAME_PORT (query $GAME_PORT, queue $CFG_QueuePort, rcon $CFG_RconPort)..."
-exec "$GAME_BINARY" \
+exec "$GAME_BINARY" ${MAP_ARG[@]+"${MAP_ARG[@]}"} \
     -QueryPort="$GAME_PORT" -Port="$GAME_PORT" \
     "${EXTRA_ARGS[@]}" \
     "-ini:Engine:[EpicOnlineServices]:DedicatedServerClientId=${EOS_ID}" \
