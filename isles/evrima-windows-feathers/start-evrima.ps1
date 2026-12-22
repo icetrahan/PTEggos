@@ -192,7 +192,7 @@ if ($phsk) {
     $dataBaseCfg = (EnvOr $env:PRIMAL_DATA_BASE 'https://data.primalhosted.com').TrimEnd('/')
     try {
         $ProgressPreference = 'SilentlyContinue'
-        $canon = Invoke-RestMethod -Uri "$dataBaseCfg/v1/boot-config" -Headers @{ Authorization = "Bearer $phsk" } -TimeoutSec 20
+        $canon = Invoke-RestMethod -Uri "$dataBaseCfg/v1/boot-config" -Headers @{ Authorization = "Bearer $phsk"; 'X-Primal-Day-Night' = '1' } -TimeoutSec 20
         $cfgSource = 'fetched'
         # Cache only a FETCH. Writing the cache on any other path would let a
         # degraded boot overwrite the last known-good with something worse.
@@ -1431,6 +1431,33 @@ if ($pakGate.open) {
     Write-Host "(primal-pak) held by the pak gate ($($pakGate.code)) - VANILLA this boot"
 } else {
     Write-Host "(primal-pak) disabled (ENABLE_PRIMAL_MOD != 1)"
+}
+
+# ---------------------------------------------------------------------------
+# DAY AND NIGHT LENGTHS GO BY THE PAK THAT BOOTS (BUGS #1690). The plane sends two pairs beside the config: the owner's, and
+# the game's own (45/20), which Game.ini must hold on a pak that puts the owner's lengths on the running sky itself
+# (`dayNight.builds`). Any other pak, an unreadable one or none keeps the owner's pair, as always. The config was fetched before
+# the pak lane ran, so only here is the pak final. The X-Primal-Day-Night header above tells the plane this block exists.
+# A plane that sends no `dayNight` decides alone: Game.ini stays as rendered.
+# ---------------------------------------------------------------------------
+$dn = $null; if ($canon -and (Has $canon 'dayNight')) { $dn = $canon.dayNight }
+if ($dn) {
+    $dnVer = ''; if ($pakGate.open -and (Test-Path $pakUcas) -and (Test-Path $pakVerFile)) { $dnVer = ('' + (Get-Content $pakVerFile -Raw)).Trim() }
+    $dnTakes = ($dnVer -match '^\d+$') -and (@($dn.builds | ForEach-Object { '' + $_ }) -contains $dnVer)
+    $dnPair = if ($dnTakes) { $dn.game } else { $dn.owner }
+    $dnDay = '' + $dnPair.day; $dnNight = '' + $dnPair.night
+    $dnPath = Join-Path $cfgDir 'Game.ini'; $dnIni = Get-Content $dnPath -Raw; $dnNew = $dnIni
+    $dnGood = ($dnDay -match '^\d+(\.\d+)?$') -and ($dnNight -match '^\d+(\.\d+)?$')
+    if ($dnGood) {
+        $dnNew = [regex]::Replace($dnNew, '(?m)^ServerDayLengthMinutes=[^\r\n]*', "ServerDayLengthMinutes=$dnDay")
+        $dnNew = [regex]::Replace($dnNew, '(?m)^ServerNightLengthMinutes=[^\r\n]*', "ServerNightLengthMinutes=$dnNight")
+        if ($dnNew -cne $dnIni) { Set-Content -Path $dnPath -Value $dnNew -Encoding ascii -NoNewline }
+    }
+    if ($dnGood -and $dnNew -match "(?m)^ServerDayLengthMinutes=$([regex]::Escape($dnDay))\r?$" -and $dnNew -match "(?m)^ServerNightLengthMinutes=$([regex]::Escape($dnNight))\r?$") {
+        Write-Host "(config) Game.ini: day $dnDay, night $dnNight - $(if ($dnTakes) { "the game's own: pak $dnVer sets the owner's lengths itself" } else { "the owner's: pak $(EnvOr $dnVer 'none') does not set lengths" })"
+    } else {
+        Write-Host "(config) Game.ini: WARNING day and night lengths NOT settled for pak $(EnvOr $dnVer 'none') (day '$dnDay', night '$dnNight') - it keeps what the plane rendered"
+    }
 }
 
 # ---------------------------------------------------------------------------
