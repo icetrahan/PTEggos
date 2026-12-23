@@ -17,6 +17,7 @@ Scenarios per server (egg env from legacy_env.json, secrets stripped):
   E  NEW wrapper, served JSON where one value differs -> the diff line + Game.ini carry it
   F  NEW wrapper, served legacyModIni (A1285)         -> the owner's [/Game/...] block is appended after our sections
   G  NEW wrapper, served legacyModIni that is refused -> nothing appended, Game.ini == B, and the log SAYS so
+  H  NEW wrapper, served legacyDayNight day / night / a word it does not know (#4744)
 Then once: NEW wrapper run to its LAUNCH line, Primal mod on/off x Survival/Sandbox/a modded mode ->
   the line carries the served ?game= and ?MaxPlayers= (#5139).
 Exit 1 on any FAIL. Prints the verdict line last.
@@ -61,6 +62,7 @@ PLANE_DEFAULTS = {
     'legacyFootprintLifetime': 60, 'legacyGroupingMod': 'none', 'legacyEnabledMods': [],
     'legacyBattleye': '', 'legacyExperimental': '', 'legacyTag': '', 'legacyDiscord': '',   # #2470 tri-state, '' = line omitted
     'legacyModIni': '',   # A1285: plane only, '' = nothing appended
+    'legacyDayNight': '',   # #4744: plane only, '' = nothing rendered
 }
 # egg var -> (plane field, kind)
 EGG_TO_PLANE = {
@@ -159,6 +161,11 @@ for sid, s in ENVJ.items():
             row4 = dict(row); row4['legacyModIni'] = bad
             jg = os.path.join(td, 'bad%d.json' % gi_); json.dump(boot_config(row4, ['76500000000000001', '76500000000000002']), open(jg, 'w'))
             os.makedirs(os.path.join(td, 'G%d' % gi_)); G.append(run(NEW, env, {'PRIMAL_BOOT_CONFIG_FILE': jg}, os.path.join(td, 'G%d' % gi_)))
+        H = {}
+        for want in ('day', 'night', 'dusk'):
+            row5 = dict(row); row5['legacyDayNight'] = want
+            jh = os.path.join(td, want + '.json'); json.dump(boot_config(row5, ['76500000000000001', '76500000000000002']), open(jh, 'w'))
+            os.makedirs(os.path.join(td, 'H' + want)); H[want] = run(NEW, env, {'PRIMAL_BOOT_CONFIG_FILE': jh}, os.path.join(td, 'H' + want))
 
     for name, R in [('A', A), ('B', B), ('C', C), ('D', D), ('E', E), ('F', F)] + [('G%d' % i, g) for i, g in enumerate(G)]:
         ok(R['rc'] == 0 and R['ini'] is not None, f'{name}: wrapper exited 0 and rendered Game.ini (rc={R["rc"]})')
@@ -195,6 +202,17 @@ for sid, s in ENVJ.items():
         ok(g['ini'] == B['ini'], f'G{i}: a refused block appends nothing (Game.ini == B): {MOD_INI_REFUSED[i][:40]!r}')
         ok('MOD INI LINES NOT APPENDED' in g['out'], f'G{i}: the log SAYS the block was not appended')
         ok('76500000000000009' not in (g['ini'] or '') and 'MaxPlayers=999' not in (g['ini'] or ''), f'G{i}: no refused line reached Game.ini')
+    # #4744 - day/night: three lines at the end of igamesession, the rest of the file as in B; '' and an unknown word add nothing
+    CLOCK = ('bServerDynamicTimeOfDay=false', 'ServerTimeOfDayInSeconds=%s', 'ServerLengthOfDayInSeconds=100000000')
+    for want, secs in (('day', '43200'), ('night', '0')):
+        ls, lb = (H[want]['ini'] or '').splitlines(), B['ini'].splitlines()
+        three = [l % secs if '%' in l else l for l in CLOCK]
+        at = ls.index(three[1]) - 1 if three[1] in ls else -1
+        ok(at > 0 and ls[at:at + 3] == three and ls[:at] + ls[at + 3:] == lb, f'H {want}: exactly the three clock lines are added to B')
+        ok(at > 0 and [l for l in ls[:at] if l.startswith('[')] == ['[/script/theisle.igamesession]'], f'H {want}: they are inside igamesession, the section the game reads')
+        ok(f'session-extras=always-{want}' in H[want]['out'], f'H {want}: the render line says so')
+    ok(H['dusk']['ini'] == B['ini'] and "legacyDayNight 'dusk' is not day|night" in H['dusk']['out'], 'H dusk: an unknown word renders nothing and the log says so')
+    ok(all('ServerTimeOfDayInSeconds' not in R['ini'] and 'ServerLengthOfDayInSeconds' not in R['ini'] for R in (A, B, C, D, E)), 'no clock line on a server that did not choose')
     ok(f"map={env['MAP']} " in B['out'] and f"mode={env['GAME_MODE']} " in B['out'], 'B: the launch map + mode come from the served row (not in Game.ini - read off the config line)')
     ok(f"(render-only) done source=file map=" in B['out'], 'B: the render-only line reports its source')
     # D is evidence only
