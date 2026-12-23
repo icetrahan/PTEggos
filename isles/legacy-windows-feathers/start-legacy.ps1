@@ -426,6 +426,7 @@ $MOD_CATALOG = @{
     'EnhancedBary'   = @{ folder = 'EnhancedBary';   variants = @{ none='TheIsle-WindowsServer_zzEnhancedBary_DefaultGrouping'; herbie='TheIsle-WindowsServer_zzEnhancedBary_DefaultGrouping'; diet='TheIsle-WindowsServer_zzEnhancedBary_UniversalDietGrouping'; universal='TheIsle-WindowsServer_zzEnhancedBary_UniversalDietGrouping' } }
     'ExtremeUtah'    = @{ folder = 'ExtremeUtah';    variants = @{ none='TheIsle-WindowsServer_zExtremeUtah_DefaultGrouping'; herbie='TheIsle-WindowsServer_zExtremeUtah_DefaultGrouping'; diet='TheIsle-WindowsServer_zExtremeUtah_DietUniversalGrouping'; universal='TheIsle-WindowsServer_zExtremeUtah_DietUniversalGrouping' } }
     'UtahGore'       = @{ folder = 'UtahGore';       variants = @{ none='TheIsle-WindowsServer_zUtahGore_DefaultGrouping'; herbie='TheIsle-WindowsServer_zUtahGore_DefaultGrouping'; diet='TheIsle-WindowsServer_zUtahGore_DietUniversalGrouping'; universal='TheIsle-WindowsServer_zUtahGore_DietUniversalGrouping' } }
+    'PrimalSkins'    = @{ folder = 'PrimalSkins';    file = 'TheIsle-WindowsServer_PrimalSkinRGB' }   # ours, staged by its own block below, never from the zip
 }
 function Mod-Files($m, $grouping) {
     if ($m.variants) { $base = $m.variants[$grouping]; if (-not $base) { $base = $m.variants['none'] } } else { $base = $m.file }
@@ -446,7 +447,7 @@ if ($wantMods -contains 'ExtremeUtah' -and $wantMods -contains 'UtahGore') {
 # stage the mod library from R2 if we need mods and it isn't present (also self-heals a crash-wipe;
 # vanilla servers never download it). MODS_URL can be overridden via the LEGACY_MODS_URL egg var.
 $MODS_URL = EnvOr $env:LEGACY_MODS_URL 'https://pub-fb6fdcc2ce914775ba41c9813f80dc10.r2.dev/legacy-mods.zip'
-if ($wantMods.Count -gt 0 -and -not (Test-Path (Join-Path $modsSrc 'UniversalGrouping'))) {
+if (@($wantMods | Where-Object { $_ -ne 'PrimalSkins' }).Count -gt 0 -and -not (Test-Path (Join-Path $modsSrc 'UniversalGrouping'))) {
     Write-Host "(mods) staging mod library from R2..."
     New-Item -ItemType Directory -Force -Path $modsSrc | Out-Null
     $zip = Join-Path $root 'legacy-mods.zip'
@@ -457,6 +458,47 @@ if ($wantMods.Count -gt 0 -and -not (Test-Path (Join-Path $modsSrc 'UniversalGro
         Remove-Item $zip -Force -ErrorAction SilentlyContinue
         Write-Host "(mods) staged $((Get-ChildItem $modsSrc -Directory -ErrorAction SilentlyContinue).Count) mod folders"
     } catch { Write-Host "(mods) ERROR staging mods: $_" }
+}
+
+# ── PRIMAL SKINS (A1172): our own custom-skins pak, fetched by version like the DLL. The manifest is
+#    {version, pak_url, pak_sha256, stages_url, stages_sha256}; stages.txt tells the DLL which patterns belong to which
+#    growth stage, so the two are only ever swapped together. The .sig is a copy of this server's own.
+#    A failed download keeps the last good pair; with none at all the switch does nothing this boot, and says so.
+$skinsOn = $false
+if ($wantMods -contains 'PrimalSkins') {
+    $skDir = Join-Path $modsSrc 'PrimalSkins'
+    $skPak = Join-Path $skDir 'TheIsle-WindowsServer_PrimalSkinRGB.pak'; $skStages = Join-Path $skDir 'stages.txt'; $skVer = Join-Path $skDir 'version.txt'
+    $gameSig = Join-Path $paksDir 'TheIsle-WindowsServer.sig'
+    New-Item -ItemType Directory -Force -Path $skDir | Out-Null
+    try {
+        $ProgressPreference = 'SilentlyContinue'
+        $sm = Invoke-RestMethod -Uri (EnvOr $env:LEGACY_SKINS_MANIFEST 'https://pub-fb6fdcc2ce914775ba41c9813f80dc10.r2.dev/primal-skins/latest.json') -TimeoutSec 20
+        $skHave = if (Test-Path $skVer) { ('' + (Get-Content $skVer -Raw)).Trim() } else { '' }
+        if (-not $sm.version) { throw 'the manifest names no version' }
+        if ($sm.version -ne $skHave -or -not (Test-Path $skPak) -or -not (Test-Path $skStages)) {
+            Write-Host "(skins) updating '$skHave' -> '$($sm.version)'..."
+            foreach ($f in @(@($sm.pak_url, $sm.pak_sha256, $skPak), @($sm.stages_url, $sm.stages_sha256, $skStages))) {
+                Invoke-WebRequest -Uri $f[0] -OutFile "$($f[2]).new" -UseBasicParsing
+                $sha = (Get-FileHash "$($f[2]).new" -Algorithm SHA256).Hash
+                if ($sha -ne $f[1]) { throw "sha256 mismatch for $($f[0])" }
+            }
+            Remove-Item $skVer -Force -ErrorAction SilentlyContinue   # a stop between the two moves is fetched again next boot
+            foreach ($f in @($skPak, $skStages)) { Move-Item "$f.new" $f -Force -ErrorAction Stop }
+            Set-Content -Path $skVer -Value $sm.version -Encoding ascii
+        }
+        Write-Host "(skins) custom skins $($sm.version) ready"
+    } catch { Write-Host "(skins) manifest/download failed: $_" }
+    Remove-Item "$skPak.new", "$skStages.new" -Force -ErrorAction SilentlyContinue
+    if ((Test-Path $skPak) -and (Test-Path $skStages) -and (Test-Path $gameSig)) {
+        Copy-Item $gameSig (Join-Path $skDir 'TheIsle-WindowsServer_PrimalSkinRGB.sig') -Force
+        $skLive = Join-Path $primalDir 'skins'
+        New-Item -ItemType Directory -Force -Path $skLive | Out-Null
+        Copy-Item $skStages (Join-Path $skLive 'stages.txt') -Force
+        $skinsOn = $true
+    } else {
+        Write-Host '(skins) *** NOT INSTALLED: the custom skins switch is on and there is no complete skin file here - off for this boot ***'
+        $wantMods.Remove('PrimalSkins') | Out-Null
+    }
 }
 
 # sync Content/Paks: strip all managed paks (so disabling removes them), then copy selected variants
@@ -580,7 +622,8 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1') {
             "chat_capture_url=$dataBase/v1/chat",
             "chat_msg_offset=16",
             "chat_capture_src=serversay",
-            "chat_capture_debug=0"
+            "chat_capture_debug=0",
+            "skins_keep=$([int]$skinsOn)"
         ) -join "`n"
         Set-Content -Path (Join-Path $primalDir 'legacy_anticheat.cfg') -Value $modCfg -Encoding ascii
         Write-Host "(primal-mod) wrote legacy_anticheat.cfg (per-server key, poll=$dataBase/v1/commands)"
