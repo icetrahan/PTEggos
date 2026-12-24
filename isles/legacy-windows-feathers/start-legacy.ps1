@@ -26,9 +26,9 @@
 #     server_settings contract test are asserted EQUAL to this line, so the three
 #     cannot drift apart silently. Edit the list here, then the code below, then
 #     the panel + plane in the same change. Keep it on ONE line; tests parse it.
-# PLANE_KEYS: serverName,maxPlayers,serverPasswordEnabled,serverPassword,adminSteamIds,enableGlobalChat,fallDamage,allowReplay,enableAi,legacyGameMode,legacyMap,legacyMotd,legacyDisabledDinos,legacyAllowChat,legacyNameTags,legacyGrowth,legacyTurnInPlace,legacyNesting,legacyScent,legacyAiMax,legacyAiRate,legacyAiPlayerSpawns,legacyDayLength,legacyDynamicTime,legacyStartingTime,legacyDeadBodyTime,legacyRespawnTime,legacyLogoutTime,legacyFootprintLifetime,legacyGroupingMod,legacyEnabledMods,legacyBattleye,legacyExperimental,legacyTag,legacyDiscord,legacyModIni
+# PLANE_KEYS: serverName,maxPlayers,serverPasswordEnabled,serverPassword,adminSteamIds,enableGlobalChat,fallDamage,allowReplay,enableAi,legacyGameMode,legacyMap,legacyMotd,legacyDisabledDinos,legacyAllowChat,legacyNameTags,legacyGrowth,legacyTurnInPlace,legacyNesting,legacyScent,legacyAiMax,legacyAiRate,legacyAiPlayerSpawns,legacyDayLength,legacyDynamicTime,legacyStartingTime,legacyDeadBodyTime,legacyRespawnTime,legacyLogoutTime,legacyFootprintLifetime,legacyGroupingMod,legacyEnabledMods,legacyBattleye,legacyExperimental,legacyTag,legacyDiscord,legacyModIni,legacyDayNight
 #   - the 9 unprefixed keys are SHARED with the Evrima canon (same Game.ini
-#     meaning, same default); the 27 `legacy*` keys are Legacy-only and their
+#     meaning, same default); the 28 `legacy*` keys are Legacy-only and their
 #     plane defaults are byte-equal to the egg defaults below, so a server nobody
 #     has edited renders an IDENTICAL Game.ini from either rung.
 #   - legacyBattleye / legacyExperimental / legacyTag / legacyDiscord (2026-09-17, BUGS #2470,
@@ -36,6 +36,12 @@
 #     '' = the line is NOT rendered (the game's own default, exactly what every server
 #     rendered before this key existed); anything else renders `bServerBattleye=`,
 #     `bServerExperimental=`, `ServerTag=`, `ServerDiscord=` into igamesession.
+#   - legacyDayNight (2026-12-23, BUGS #4744) is '' | day | night. '' renders nothing, so a server keeps the
+#     day and night it has. day/night write the three clock lines into igamesession, the only section the game
+#     reads them from. ServerTimeOfDayInSeconds is seconds since midnight (43200 = noon);
+#     ServerLengthOfDayInSeconds is REAL seconds for a whole day (3600 when unset). Measured on a live server.
+#     legacyDynamicTime / legacyStartingTime / legacyDayLength still go to igamemode, where the game ignores
+#     them. Do NOT move them: most servers have dynamic time saved as off, and their clocks would stop.
 #   - adminSteamIds is served as the plane's union (hand + Discord-role + allow)
 #     minus deny; the allow/deny lists are inputs to it, never keys of their own.
 #
@@ -119,6 +125,8 @@ $cfg = [ordered]@{
     ServerDiscord     = Discord-Code (EnvOr $env:SERVER_DISCORD '')
     # A1285: the owner's own [/Game/...] mod sections, appended after ours. Plane only: no egg var.
     ModIni            = ''
+    # #4744: '' (the game's own day and night) | day | night. Plane only: no egg var.
+    DayNight          = ''
 }
 $gamePort  = EnvOr $env:SERVER_PORT '7777'
 $queryPort = EnvOr $env:SERVER_PORT_1 ([string]([int]$gamePort + 1))
@@ -250,6 +258,11 @@ if ($ss) {
     if (Has $ss 'legacyTag')               { Take 'ServerTag'         'legacyTag'               (('' + $ss.legacyTag).Trim()) }
     if (Has $ss 'legacyDiscord')           { Take 'ServerDiscord'     'legacyDiscord'           (Discord-Code ('' + $ss.legacyDiscord)) }
     if (Has $ss 'legacyModIni')            { Take 'ModIni'            'legacyModIni'            ('' + $ss.legacyModIni) }
+    if (Has $ss 'legacyDayNight') {
+        $dn = ('' + $ss.legacyDayNight).Trim()
+        if ($dn -cmatch '^(day|night)?$') { Take 'DayNight' 'legacyDayNight' $dn }
+        else { Write-Host "(config) legacyDayNight '$dn' is not day|night - keeping the game's own day and night" }
+    }
 
     Write-Host ("(config) canonical config {0} (players={1} mode={2} map={3} scope={4} updatedAt={5})" -f `
         $cfgSource.ToUpper(), $cfg.MaxPlayers, $cfg.GameMode, $cfg.Map, $canon.scope.server_settings, $canon.updatedAt)
@@ -358,6 +371,11 @@ if ($cfg.Battleye -ne '')      { $sessionExtra += "`r`nbServerBattleye=$($cfg.Ba
 if ($cfg.Experimental -ne '')  { $sessionExtra += "`r`nbServerExperimental=$($cfg.Experimental)" }
 if ($cfg.ServerTag -ne '')     { $sessionExtra += "`r`nServerTag=$($cfg.ServerTag)" }
 if ($cfg.ServerDiscord -ne '') { $sessionExtra += "`r`nServerDiscord=$($cfg.ServerDiscord)" }
+# #4744 - the clock stands still at noon or midnight; the very long day stops a player's own game running it on.
+if ($cfg.DayNight -ne '') {
+    $clock = if ($cfg.DayNight -eq 'day') { 43200 } else { 0 }
+    $sessionExtra += "`r`nbServerDynamicTimeOfDay=false`r`nServerTimeOfDayInSeconds=$clock`r`nServerLengthOfDayInSeconds=100000000"
+}
 
 $gi = @"
 [/script/theisle.igamesession]
@@ -394,7 +412,7 @@ $dinoLines
 "@
 if ($modIni.lines.Count) { $gi += "`r`n`r`n" + ($modIni.lines -join "`r`n") }
 Set-Content -Path (Join-Path $cfgDir 'Game.ini') -Value $gi -Encoding ascii
-$extraNames = @(); if ($cfg.Battleye -ne '') { $extraNames += 'battleye' }; if ($cfg.Experimental -ne '') { $extraNames += 'experimental' }; if ($cfg.ServerTag -ne '') { $extraNames += 'tag' }; if ($cfg.ServerDiscord -ne '') { $extraNames += 'discord' }
+$extraNames = @(); if ($cfg.Battleye -ne '') { $extraNames += 'battleye' }; if ($cfg.Experimental -ne '') { $extraNames += 'experimental' }; if ($cfg.ServerTag -ne '') { $extraNames += 'tag' }; if ($cfg.ServerDiscord -ne '') { $extraNames += 'discord' }; if ($cfg.DayNight -ne '') { $extraNames += "always-$($cfg.DayNight)" }
 $extraSay = if ($extraNames.Count) { ($extraNames -join '+') } else { 'none' }
 Write-Host "(config) rendered Legacy Game.ini from $cfgSource (players=$($cfg.MaxPlayers), mode=$($cfg.GameMode), admins=$($admins.Count) [$adminSource], disabled=$($cfg.DisabledDinos.Count), session-extras=$extraSay)"
 if ($modIni.why) {
