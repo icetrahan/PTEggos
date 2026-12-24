@@ -51,6 +51,7 @@ Those three are the images the Linux eggs build from. Push deliberately.
 | `verify.py` | proves every extracted file matches what ships (the judge) |
 | `gate_test.py` | drives `install.ps1`'s failure gate through 9 real states (#346) |
 | `test_carryforward.ps1` | runs the wrapper's real hand-set pak key lines through 20 states (#1137, #3363) |
+| `test_patrolini.ps1` | runs the wrapper's real patrol lines: commban.ini gets `patrol_credit` / `patrol_keep` = 1 only when the commban manifest says `patrol: true` (1.9.5 on), else 0 (Prime condition 6, 12-21) |
 | `test_noinject.ps1` | runs the wrapper's real comm-ban "not injecting" lines and its report job against a local listener (#3499) |
 | `test_panelstop.ps1` | runs the wrapper's real panel stop (save over RCON, exit, wait, kill only as a fallback) against a fake RCON, and its stdin reader under a real pipe (#5100) |
 | `test_bootreport.ps1` | runs the wrapper's real signature-bypass and server-binary lines; each failure reaches a local listener as a boot report (#4288, #4305) |
