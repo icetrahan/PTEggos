@@ -1,4 +1,4 @@
-# Behaviour test for the patrol keys start-evrima.ps1 writes into commban.ini (Prime condition 6, 12-21).
+# Behaviour test for the patrol keys (Prime condition 6, 12-21) and verify_ms (12-23) start-evrima.ps1 writes into commban.ini.
 # Runs the REAL lines lifted from the shipping wrapper, never a copy of them: patrol_credit / patrol_keep are 1 only for a
 # manifest that says `patrol: true` (commban 1.9.5 on); 1.9.4's manifest, a missing manifest or any other value gives 0.
 #   powershell -ExecutionPolicy Bypass -File isles/evrima-windows-feathers/test_patrolini.ps1
@@ -38,6 +38,11 @@ foreach ($c in $cases) {
 $ini = Render ([pscustomobject]@{ version = '1.9.5'; patrol = $true })
 Ok 'the rest of commban.ini is untouched' ($ini -match '(?m)^\[commban\]$' -and $ini -match '(?m)^echo = on$' -and $ini -match '(?m)^server_key = phsk_test$')
 Ok 'each patrol key once' ((Keys $ini).Count -eq 2)
+# commban reads the leading number and holds it to 0..60000 (config.cpp clamp_int): '60s' would mean 60 ms, and 0 refuses every start
+foreach ($cm in @([pscustomobject]@{ version = '1.9.7'; patrol = $true }), $null) {
+    $v = @(((Render $cm) -split "`n") | Where-Object { $_ -match '^verify_ms' })
+    Ok 'verify_ms is there once, a plain number from 30000 to 60000' ($v.Count -eq 1 -and $v[0] -match '^verify_ms = (\d+)$' -and [int]$Matches[1] -ge 30000 -and [int]$Matches[1] -le 60000) ("got: " + ($v -join ' / '))
+}
 
 Write-Host "test_patrolini: $pass passed, $fail failed"
 if ($fail) { exit 1 }

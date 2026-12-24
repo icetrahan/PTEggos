@@ -1542,6 +1542,9 @@ if ($cbOn) {
             # so 12-19 wrote 0 here; 1.9.5 has the fix and its manifest says patrol. Any other manifest: off.
             $cbPatrolV = if ($cm) { $cm.PSObject.Properties['patrol'] } else { $null }
             $cbPatrol = if ($cbPatrolV -and ($cbPatrolV.Value -is [bool]) -and $cbPatrolV.Value) { '1' } else { '0' }
+            # verify_ms: how long commban looks for the 32 game calls that prove its hook (default 5000). On 12-23 10:02Z 25 servers
+            # started within five minutes and eight had seen fewer in 5 s: chat bans, patrol credit and mass migration stayed off
+            # until their next restart. It stops at 512 calls, so a start that is not slow waits no longer than before.
             $cbCfg = @(
                 '# Primal Hosted - auto-generated each boot from the server phsk_ key. Do not edit.',
                 '[commban]',
@@ -1551,6 +1554,7 @@ if ($cbOn) {
                 'list_poll_interval_ms = 30000',
                 'heartbeat_interval_ms = 30000',
                 'echo = on',
+                'verify_ms = 60000',
                 "patrol_credit = $cbPatrol",
                 "patrol_keep = $cbPatrol"
             ) -join "`n"
