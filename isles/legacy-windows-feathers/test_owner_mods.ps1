@@ -37,7 +37,7 @@ function Queue($v, [string[]]$q) {
     [IO.File]::WriteAllText((Join-Path $v.owner 'queue.txt'), (($q -join "`n") + "`n"))
 }
 function Boot($v) {
-    $root = $v.root; $paksDir = $v.paks; $grouping = 'none'; $installed = @()
+    $root = $v.root; $paksDir = $v.paks; $grouping = 'none'; $installed = @(); $savedDir = Join-Path $v.root 'Saved'
     return (Invoke-Expression $block 6>&1 | Out-String)
 }
 $has = { param($v, [string]$n) Test-Path -LiteralPath (Join-Path $v.paks $n) }
