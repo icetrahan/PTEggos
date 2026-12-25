@@ -371,7 +371,8 @@ if ($cfg.Battleye -ne '')      { $sessionExtra += "`r`nbServerBattleye=$($cfg.Ba
 if ($cfg.Experimental -ne '')  { $sessionExtra += "`r`nbServerExperimental=$($cfg.Experimental)" }
 if ($cfg.ServerTag -ne '')     { $sessionExtra += "`r`nServerTag=$($cfg.ServerTag)" }
 if ($cfg.ServerDiscord -ne '') { $sessionExtra += "`r`nServerDiscord=$($cfg.ServerDiscord)" }
-# #4744 - the clock stands still at noon or midnight; the very long day stops a player's own game running it on.
+# #4744 - the server's clock stands still at noon or midnight. A player's own game still runs its clock on
+# by itself, so Hold-Sky (beside the supervise loop) keeps putting it right.
 if ($cfg.DayNight -ne '') {
     $clock = if ($cfg.DayNight -eq 'day') { 43200 } else { 0 }
     $sessionExtra += "`r`nbServerDynamicTimeOfDay=false`r`nServerTimeOfDayInSeconds=$clock`r`nServerLengthOfDayInSeconds=100000000"
@@ -1055,11 +1056,35 @@ function Show-InjectVerdict {
         $script:injJob = $null
     }
 }
+# #4744 - ALWAYS DAY / ALWAYS NIGHT, the player's half (measured with a real client, 2026-12-25): each player's
+# game runs its own clock on, a whole day in about an hour, and is put right only when the server's clock
+# CHANGES. A clock that stands still is never sent again: noon at the join, dark 15 minutes later. So on a
+# server whose owner chose it, the mod's `time` command moves the clock one minute forward and back every
+# 15 s. Any other server: nothing is written. A command that is still waiting is never replaced.
+$script:skyNext = [datetime]::MinValue; $script:skyTick = 0; $script:skyWait = 0
+function Hold-Sky {
+    if ($cfg.DayNight -eq '' -or (Get-Date) -lt $script:skyNext) { return }
+    $script:skyNext = (Get-Date).AddSeconds(15)
+    $cmdFile = Join-Path $primalDir 'legacy_commands.txt'
+    if (Test-Path -LiteralPath $cmdFile) {
+        if (++$script:skyWait -eq 8) { Write-Host "(start) *** always-$($cfg.DayNight): the mod has taken no command for 2 minutes - players will see the sun move until it does" }
+        return
+    }
+    if ($script:skyWait -ge 8) { Write-Host "(start) always-$($cfg.DayNight): the mod takes commands again" }
+    $script:skyWait = 0; $script:skyTick = 1 - $script:skyTick
+    $hour = if ($cfg.DayNight -eq 'day') { '12' } else { '0' }
+    try {
+        [IO.File]::WriteAllText("$cmdFile.sky", "time ${hour}:0$($script:skyTick)`n")
+        [IO.File]::Move("$cmdFile.sky", $cmdFile)     # whole or not at all; refuses when a command is there
+    } catch { Write-Host "(start) always-$($cfg.DayNight): could not hand the mod its command: $($_.Exception.Message)" }
+}
 if ($proc) {
+    if ($cfg.DayNight -ne '') { Write-Host "(start) always-$($cfg.DayNight): the players' sky is held, one command to the mod every 15 s" }
     Write-Host "(start) supervising detached server pid $($proc.Id) ($($proc.Path))"
     $pos = 0
     while (-not $proc.HasExited) {
         Show-InjectVerdict
+        Hold-Sky
         if (Test-Path $isleLog) {
             try {
                 $fs = [IO.File]::Open($isleLog, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
