@@ -64,3 +64,6 @@ jobs:
       - name: egg 40 — the server list's Map text changes only with the map named at launch
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File isles/evrima-windows-feathers/test_maplabel.ps1
+      - name: egg 41 — a dino pack goes in whole or not at all, after the saves are copied
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_dino_packs.ps1
