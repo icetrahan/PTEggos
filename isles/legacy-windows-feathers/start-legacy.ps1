@@ -447,6 +447,10 @@ $MOD_CATALOG = @{
     'UtahGore'       = @{ folder = 'UtahGore';       variants = @{ none='TheIsle-WindowsServer_zUtahGore_DefaultGrouping'; herbie='TheIsle-WindowsServer_zUtahGore_DefaultGrouping'; diet='TheIsle-WindowsServer_zUtahGore_DietUniversalGrouping'; universal='TheIsle-WindowsServer_zUtahGore_DietUniversalGrouping' } }
     'PrimalSkins'    = @{ folder = 'PrimalSkins';    file = 'TheIsle-WindowsServer_PrimalSkinRGB' }   # ours, staged by its own block below, never from the zip
 }
+# Packs that add a playable animal. They come from the server's own _mods\<key> folder, never from the zip (own block below).
+$DINO_PACKS = @{
+    'LegacyPlusQuetz' = @{ paks = @('LegacyPlus_Playables_P', 'LegacyPlus_Quetz_P', 'LegacyPlus_Quetz_Art_P', 'LegacyPlus_RockCollision_P'); actor = '/Game/LegacyPlus/Playables/BP_LP_SelectRows.BP_LP_SelectRows_C' }
+}
 function Mod-Files($m, $grouping) {
     if ($m.variants) { $base = $m.variants[$grouping]; if (-not $base) { $base = $m.variants['none'] } } else { $base = $m.file }
     return $base
@@ -457,7 +461,7 @@ if ($grouping -notmatch '^(none|universal|diet|herbie)$') { Write-Host "(mods) g
 $groupModName = @{ 'universal'='UniversalGrouping'; 'diet'='DietGrouping'; 'herbie'='HerbieGrouping' }[$grouping]
 $wantMods = New-Object System.Collections.Generic.List[string]
 if ($groupModName) { $wantMods.Add($groupModName) }
-foreach ($mod in @($cfg.EnabledMods)) { if ($MOD_CATALOG.ContainsKey($mod)) { $wantMods.Add($mod) } else { Write-Host "(mods) '$mod' is not in the catalog - ignored" } }
+foreach ($mod in @($cfg.EnabledMods)) { if ($MOD_CATALOG.ContainsKey($mod)) { $wantMods.Add($mod) } elseif (-not $DINO_PACKS.ContainsKey($mod)) { Write-Host "(mods) '$mod' is not in the catalog - ignored" } }
 if ($wantMods -contains 'ExtremeUtah' -and $wantMods -contains 'UtahGore') {
     Write-Host "(mods) WARNING: ExtremeUtah and UtahGore are incompatible - keeping ExtremeUtah, dropping UtahGore"
     $wantMods.Remove('UtahGore') | Out-Null
@@ -541,6 +545,80 @@ foreach ($mod in ($wantMods | Select-Object -Unique)) {
     } else { Write-Host "(mods) missing source pak for ${mod}: $srcPak" }
 }
 Write-Host "(mods) grouping=$grouping installed=[$($installed -join ', ')]"
+
+# ── DINO PACKS: every file of a pack goes into Paks\~mods or none does. The files are staged in _mods\<key> with the
+#    pack's own SHA256SUMS, outside Paks, because the game loads every pak it finds under it. The saved animals are copied
+#    first whenever the files change; no copy, no change. A bad staged copy leaves a complete installed set alone.
+#    ServerActors= in Engine.ini cancels the pack's own line, so ours is written under the owner's.
+$packDir = Join-Path $paksDir '~mods'
+$engineIni = Join-Path $savedDir 'Config\WindowsServer\Engine.ini'
+foreach ($pn in $DINO_PACKS.Keys) {
+    $src = Join-Path $modsSrc $pn
+    $files = @($DINO_PACKS[$pn].paks | ForEach-Object { "$_.pak"; "$_.sig" })
+    $have = @($files | Where-Object { Test-Path -LiteralPath (Join-Path $packDir $_) })
+    $want = @($cfg.EnabledMods) -contains $pn
+    if (-not $want -and -not $have.Count) { continue }
+    $do = if ($want) { 'keep' } else { 'remove' }
+    if ($want) {
+        $sums = @{}
+        foreach ($l in @(Get-Content -LiteralPath (Join-Path $src 'SHA256SUMS') -ErrorAction SilentlyContinue)) {
+            if ($l -match '^([0-9a-fA-F]{64})\s+\*?(?:paks/)?([^/\\]+)$') { $sums[$Matches[2]] = $Matches[1] }
+        }
+        $same = { param($d, $f) $x = Join-Path $d $f; $sums[$f] -and (Test-Path -LiteralPath $x) -and (Get-FileHash -LiteralPath $x -Algorithm SHA256).Hash -eq $sums[$f] }
+        $bad = @($files | Where-Object { -not (& $same $src $_) })
+        if ($bad.Count) {
+            Write-Host "(packs) *** ${pn}: $($bad.Count) of $($files.Count) staged files are missing or damaged ($($bad -join ', ')) ***"
+            if ($have.Count -ne $files.Count) { $do = 'remove' }
+        } elseif (@($files | Where-Object { -not (& $same $packDir $_) }).Count) { $do = 'install' }
+    }
+    if ($do -ne 'keep') {
+        try {
+            $dbs = Join-Path $savedDir 'Databases'
+            if ($have.Count -or $do -eq 'install') {
+                if (Test-Path -LiteralPath $dbs) {
+                    $copy = Join-Path $primalDir "saves-before-$pn-$((Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmssfff'))"
+                    Copy-Item -LiteralPath $dbs -Destination $copy -Recurse -ErrorAction Stop
+                    $n = @(Get-ChildItem -LiteralPath $dbs -Recurse -File).Count; $c = @(Get-ChildItem -LiteralPath $copy -Recurse -File).Count
+                    if ($n -ne $c) { throw "copied $c of $n saved files" }
+                    Write-Host "(packs) ${pn}: saved animals copied to $(Split-Path $copy -Leaf) ($c files)"
+                } else { Write-Host "(packs) ${pn}: no saved animals yet, nothing to copy" }
+            }
+            try {
+                foreach ($f in $files) { $x = Join-Path $packDir $f; if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force -ErrorAction Stop } }
+                if ($do -eq 'install') {
+                    New-Item -ItemType Directory -Force -Path $packDir | Out-Null
+                    foreach ($f in $files) {
+                        Copy-Item -LiteralPath (Join-Path $src $f) -Destination $packDir -Force -ErrorAction Stop
+                        if (-not (& $same $packDir $f)) { throw "$f is not the same after the copy" }
+                    }
+                }
+            } catch {
+                # half a pack must never load
+                foreach ($f in $files) { Remove-Item -LiteralPath (Join-Path $packDir $f) -Force -ErrorAction SilentlyContinue }
+                throw
+            }
+        } catch { Write-Host "(packs) *** ${pn}: $do FAILED - $($_.Exception.Message) ***" }
+    }
+    $now = @($files | Where-Object { Test-Path -LiteralPath (Join-Path $packDir $_) }).Count
+    $on = $now -eq $files.Count
+    if ($on) { $installed += $pn }
+    $actorLine = "ServerActors=$($DINO_PACKS[$pn].actor)"; $actors = 'the pack''s own'
+    if (Test-Path -LiteralPath $engineIni) {
+        $rd = New-Object IO.StreamReader($engineIni, (New-Object Text.UTF8Encoding($false)), $true)
+        try { $ini = $rd.ReadToEnd(); $enc = $rd.CurrentEncoding } finally { $rd.Close() }
+        $lines = @($ini -split '\r?\n'); $others = @($lines | Where-Object { $_ -match '^\s*ServerActors\s*=' -and $_.Trim() -ne $actorLine })
+        $out = New-Object Collections.Generic.List[string]; $left = $others.Count
+        foreach ($l in $lines) {
+            if ($l.Trim() -eq $actorLine) { continue }
+            $out.Add($l)
+            if ($on -and $l -match '^\s*ServerActors\s*=' -and --$left -eq 0) { $out.Add($actorLine) }
+        }
+        $new = $out -join "`r`n"
+        if ($new -ne ($lines -join "`r`n")) { [IO.File]::WriteAllText($engineIni, $new, $enc) }
+        if ($others.Count) { $actors = "added under $($others.Count) of the owner's" }
+    }
+    Write-Host "(packs) ${pn}: $(if ($on) { "installed, $now files, ServerActors: $actors" } else { "not installed, $now files" })"
+}
 
 # ── OWNER MODS: the panel's queued remove/replace of a community's own pak, applied here because the game
 #    holds every mounted pak open while it runs. _owner_mods\queue.txt = one "remove|replace <base>" per line;
