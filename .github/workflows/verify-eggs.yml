@@ -64,6 +64,13 @@ jobs:
       - name: egg 40 — the server list's Map text changes only with the map named at launch
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File isles/evrima-windows-feathers/test_maplabel.ps1
+      # These lift lines out of start-legacy.ps1, so a change near them breaks them unseen (12-25: #56 did).
+      - name: egg 41 — the owner's own mods, always day or night, and the mod's download
+        shell: cmd
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_owner_mods.ps1 || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_hold_sky.ps1 || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_dll_pipeline.ps1 || exit /b 1
       - name: egg 41 — a dino pack goes in whole or not at all, after the saves are copied
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_dino_packs.ps1
