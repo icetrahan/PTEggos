@@ -42,6 +42,11 @@ jobs:
         run: |
           bash isles/evrima-linux/test_treeaicap.sh
           pwsh -NoProfile -File isles/evrima-windows-feathers/test_treeaicap.ps1
+      - name: eggs 40 + 42 — the server speed follows the plane's pick, and an off switch touches nothing
+        if: always()
+        run: |
+          bash isles/evrima-linux/test_serverfps.sh
+          pwsh -NoProfile -File isles/evrima-windows-feathers/test_serverfps.ps1
       - name: egg 42 — the server list's Map text changes only with the map named at launch
         if: always()
         run: bash isles/evrima-linux/test_maplabel.sh

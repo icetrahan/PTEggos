@@ -992,6 +992,27 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1' -and $phsk) {
     Write-Host "(config) Engine.ini: no Primal session block (mod disabled or no PHSK_KEY)"
 }
 
+# Server speed: mod_settings.serverFps is the plane's pick while the owner's switch is on (it judges the load, we only write it).
+# 60 = t.MaxFPS=60 in [ConsoleVariables]. 30 = the game's own speed, so the line goes. Not served = the switch is off, and a
+# hand-set line stays as it is. The driver's NetServerMaxTickRate keys change nothing on this game (measured 2026-12-23).
+if (Has $ms 'serverFps') {
+    $fpsWant = [string]$ms.serverFps
+    if ($fpsWant -ne '60' -and $fpsWant -ne '30') {
+        Write-Host "(config) Engine.ini: SKIPPED server speed '$fpsWant' - not 60 or 30; the file keeps what it had"
+    } else {
+        $eng = [regex]::Replace($eng, "(?mi)^[ \t]*t\.MaxFPS[ \t]*=.*(\r?\n|\z)", '')
+        $fpsRe = New-Object System.Text.RegularExpressions.Regex('(?mi)^\[ConsoleVariables\][ \t]*\r?\n')
+        if ($fpsWant -eq '30') {
+            Write-Host "(config) Engine.ini: server speed 30 (the game's own; the panel's switch is on, the server is too busy or not judged yet)"
+        } elseif ($fpsRe.IsMatch($eng)) {
+            $eng = $fpsRe.Replace($eng, ('$0' + "t.MaxFPS=60`r`n"), 1)
+            Write-Host "(config) Engine.ini: server speed 60 (t.MaxFPS=60)"
+        } else {
+            Write-Host "(config) Engine.ini: WARNING no [ConsoleVariables] section - server speed stays 30"
+        }
+    }
+}
+
 # 🔴 LF LINE ENDINGS, DELIBERATELY - AND THIS ONE IS LOAD-BEARING.
 #
 # Engine.ini is now the SOLE token source (-PrimalToken is off, #436), so a CR
