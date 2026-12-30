@@ -97,7 +97,7 @@ egg = {
     "variables": [_v(*a) for a in [
         # (name, env, default, rules, desc)
         ("Server Name", "SERVER_NAME", "Primal Hosted - Legacy", "nullable|string|max:120", None),
-        ("Max Players", "MAX_PLAYERS", "100", "required|integer|min:1|max:300", None),
+        ("Max Players", "MAX_PLAYERS", "150", "required|integer|min:1|max:300", None),
         ("Game Mode", "GAME_MODE", "Survival", "required|string|in:Survival,Sandbox", None),
         ("Map", "MAP", "Isle_V3", "required|string|in:Isle_V3,Thenyaw,TestLevel", "Isle_V3 / Thenyaw / TestLevel"),
         ("Server Password", "SERVER_PASSWORD", "", "nullable|string|max:64", None),

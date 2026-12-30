@@ -4,7 +4,7 @@
         "version": "PTDL_v2",
         "update_url": null
     },
-    "exported_at": "2026-12-25T03:15:26+00:00",
+    "exported_at": "2026-12-30T09:13:23+00:00",
     "name": "The Isle: Legacy (Windows / feathers)",
     "author": "admin@primalhosted.com",
     "description": "The Isle LEGACY dedicated server (SteamCMD app 412680, branch public, UE4.25). Installs ONCE (frozen build, no updates). Every boot: fetches this server's settings from the Primal Hosted data plane (the panel is the source; egg variables are the fallback), renders the Legacy Game.ini (igamesession/GameSession/igamemode) + MOTD, syncs server mods (grouping-aware, install/uninstall), then launches Shipping directly with ?game={mode}?listen. Map: Isle_V3 / Thenyaw / TestLevel.",
@@ -42,7 +42,7 @@
             "name": "Max Players",
             "description": "Max Players (rendered into the Legacy Game.ini / launch each boot). FALLBACK ONLY since 2026-09-13: the Primal Hosted panel (My Servers > this server > Settings) is the source of truth and overrides this on every boot the data plane can be reached; edit it there.",
             "env_variable": "MAX_PLAYERS",
-            "default_value": "100",
+            "default_value": "150",
             "user_viewable": true,
             "user_editable": true,
             "rules": "required|integer|min:1|max:300",
