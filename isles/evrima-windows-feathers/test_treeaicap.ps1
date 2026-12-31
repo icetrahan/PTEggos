@@ -109,7 +109,7 @@ Write-Host "C - placement"
 $all = $lines -join "`n"
 $iA = $all.IndexOf('# GlobalAISpawnLimit, the game''s own AI cap'); $iW = $all.IndexOf("Set-Content -Path (Join-Path `$cfgDir 'Game.ini')")
 Ok 'the cap is set before Game.ini is written' ($iA -gt 0 -and $iW -gt $iA)
-$iB = $all.IndexOf('# Tree knockdown: the switch the pak reads'); $iMod = $all.IndexOf("if (`$env:ENABLE_PRIMAL_MOD -eq '1' -and `$phsk) {`n    `$dataBase")
+$iB = $all.IndexOf('# Tree knockdown: the switch the pak reads'); $iMod = $all.IndexOf("if (`$env:ENABLE_PRIMAL_MOD -eq '1' -and `$phsk) {`n    `$sessHeader")
 $iE = $all.IndexOf("[System.IO.File]::WriteAllText((Join-Path `$cfgDir 'Engine.ini')")
 Ok 'the tree line is inside the mod-on session branch, before Engine.ini is written' ($iMod -gt 0 -and $iB -gt $iMod -and $iE -gt $iB)
 $fallback = [regex]::Match($all, "(?m)^\s*TreeKnockdownOn = '(\w+)'").Groups[1].Value

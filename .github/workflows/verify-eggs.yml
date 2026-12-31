@@ -57,6 +57,12 @@ jobs:
       - name: every egg — a setting's text says what it does, and its real default
         if: always()
         run: python .github/scripts/test_egg_texts.py
+      - name: every egg — the shipped scripts lose their comments and nothing else
+        if: always()
+        run: python isles/strip_comments_test.py
+      - name: every egg test runs in a job here
+        if: always()
+        run: python .github/scripts/test_every_test_runs.py
       - name: image deathmatch — patched locally, the lane is the fallback
         if: always()
         run: bash .github/scripts/test_image_localpatch.sh
@@ -79,6 +85,34 @@ jobs:
           chmod +x "$RUNNER_TEMP/rt/jq"
           docker run --rm --network none -v "$PWD/isles/evrima-linux:/egg:ro" -v "$RUNNER_TEMP/rt:/work" \
             --entrypoint /bin/bash ghcr.io/icetrahan/steamcmd:debian /egg/render_test.sh /egg/start-evrima.sh
+
+  # These lift lines out of a start script or run it whole, so a change near them breaks them.
+  verify-windows-rest:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: eggs 40 + 41 — every other test of the Windows start scripts
+        shell: powershell
+        run: |
+          $red = @()
+          foreach ($t in 'evrima-windows-feathers/test_animalroster', 'evrima-windows-feathers/test_animcap',
+                         'evrima-windows-feathers/test_bootreport', 'evrima-windows-feathers/test_carryforward',
+                         'evrima-windows-feathers/test_cleanupdate', 'evrima-windows-feathers/test_dltimeout',
+                         'evrima-windows-feathers/test_masstiming', 'evrima-windows-feathers/test_noinject',
+                         'evrima-windows-feathers/test_pakgate', 'evrima-windows-feathers/test_panelstop',
+                         'evrima-windows-feathers/test_patrolini', 'evrima-windows-feathers/test_regionspawn',
+                         'legacy-windows-feathers/test_inject_identity', 'legacy-windows-feathers/test_inject_owner',
+                         'legacy-windows-feathers/test_primal_skins') {
+            Write-Host "== $t"
+            powershell -NoProfile -ExecutionPolicy Bypass -File "isles/$t.ps1"
+            if ($LASTEXITCODE) { $red += $t }
+          }
+          Write-Host '== evrima-windows-feathers/gate_test'
+          python isles/evrima-windows-feathers/gate_test.py
+          if ($LASTEXITCODE) { $red += 'gate_test' }
+          if ($red.Count) { Write-Host "RED: $($red -join ', ')"; exit 1 }
+          Write-Host 'all green'
 
   # The egg 40 half runs the whole wrapper, which needs Windows (and Windows PowerShell 5.1, what the servers run).
   verify-windows:

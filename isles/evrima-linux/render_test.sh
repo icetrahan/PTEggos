@@ -639,7 +639,7 @@ T=$(ar_boot a '"Boar,Deer"')
 if ar_pak "$T" | grep -qxF 'AnimalRoster=Boar,Deer'; then ok "pick Boar,Deer renders AnimalRoster=Boar,Deer in the pak section"
 else bad "no AnimalRoster=Boar,Deer in the pak section"; fi
 [ "$(ar_count "$T")" = "1" ] && ok "exactly one AnimalRoster line in the file" || bad "$(ar_count "$T") AnimalRoster line(s), want 1"
-want "the boot names the pick and who owns the key" "(config) Engine.ini: AnimalRoster Boar,Deer (the panel's pick). The panel owns this key (A431)" "$T/boot.log"
+want "the boot names the pick and who owns the key" "(config) Engine.ini: AnimalRoster Boar,Deer (the panel's pick). The panel owns this key" "$T/boot.log"
 [ "$(ar_pak "$T" | sed -n 1s/=.*//p)" = "ApiToken" ] && ok "the token is still the first key" || bad "the pak section no longer starts with the token"
 if grep -q $'\r' "$(ar_engine "$T")"; then bad "a CR in Engine.ini"; else ok "Engine.ini is LF only"; fi
 ALL='Boar,Deer,Chicken,Rabbit,Seaturtle,GoatBaby'
@@ -657,7 +657,7 @@ wantline "A925: an animal cap is an ordinary SpeciesCapList entry" 'SpeciesCapLi
 echo "-- 6b. no pick writes nothing, and says so --"
 T=$(ar_boot b1 ''); ar_snap "$T" ar-none
 [ "$(ar_count "$T")" = "0" ] && ok "no animalRoster field => no line" || bad "a line with no pick"
-want "the boot says so, and does not call it a pick" "(config) Engine.ini: AnimalRoster not rendered - this boot's config carries no animal pick, so the game's own roster stands. The panel owns this key (A431)" "$T/boot.log"
+want "the boot says so, and does not call it a pick" "(config) Engine.ini: AnimalRoster not rendered - this boot's config carries no animal pick, so the game's own roster stands. The panel owns this key" "$T/boot.log"
 for V in '""' 'null'; do
     T=$(ar_boot b2 "$V")
     [ "$(ar_count "$T")" = "0" ] && ar_note "$T" | grep -q 'not rendered' && ! ar_note "$T" | grep -q SKIPPED \
