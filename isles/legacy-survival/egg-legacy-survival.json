@@ -120,7 +120,7 @@
         },
         {
             "name": "Server Password",
-            "description": "Server join password (leave empty for no password)",
+            "description": "Does nothing: The Isle Legacy has no server password, so anybody can join. Kept only so that old servers keep their settings.",
             "env_variable": "SERVER_PASSWORD",
             "default_value": "",
             "user_viewable": true,

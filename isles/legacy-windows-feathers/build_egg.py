@@ -65,8 +65,13 @@ Write-Output 'Install complete.'
 # NEW customer setting as an egg variable — add it to PLANE_KEYS + the panel canon + the plane.
 FALLBACK_NOTE = " FALLBACK ONLY since 2026-09-13: the Primal Hosted panel (My Servers > this server > Settings) is the source of truth and overrides this on every boot the data plane can be reached; edit it there."
 
+# The game ignores these four (#4742, #4744), so nobody is told that they work or where to set them.
+NO_PASSWORD = "Does nothing: The Isle Legacy has no server password, so anybody can join. Kept only so that old servers keep their settings."
+NO_CLOCK = "Does nothing: The Isle Legacy ignores it. For a server where it is always day or always night, use the panel (My Servers > this server > Settings)."
+
 def _v(name, env, default, rules, desc):
-    return {"name": name, "description": (desc or f"{name} (rendered into the Legacy Game.ini / launch each boot).") + FALLBACK_NOTE,
+    text = desc or f"{name} (rendered into the Legacy Game.ini / launch each boot)."
+    return {"name": name, "description": text if text in (NO_PASSWORD, NO_CLOCK) else text + FALLBACK_NOTE,
             "env_variable": env, "default_value": default, "user_viewable": True,
             "user_editable": True, "rules": rules, "field_type": "text"}
 
@@ -100,7 +105,7 @@ egg = {
         ("Max Players", "MAX_PLAYERS", "100", "required|integer|min:1|max:300", None),
         ("Game Mode", "GAME_MODE", "Survival", "required|string|in:Survival,Sandbox", None),
         ("Map", "MAP", "Isle_V3", "required|string|in:Isle_V3,Thenyaw,TestLevel", "Isle_V3 / Thenyaw / TestLevel"),
-        ("Server Password", "SERVER_PASSWORD", "", "nullable|string|max:64", None),
+        ("Server Password (no effect)", "SERVER_PASSWORD", "", "nullable|string|max:64", NO_PASSWORD),
         ("Admin Steam64 IDs", "ADMIN_STEAM_IDS", "", "nullable|string", "Comma-separated Steam64 IDs -> ServerAdmins"),
         ("Disabled Dinos", "DISABLED_DINOS", "", "nullable|string", "Comma-separated Character Classes to remove, e.g. UtahAdultS"),
         ("MOTD", "MOTD", "", "nullable|string|max:2000", "Message of the day (empty = none). max:2000 is the LIVE PANEL value - it was widened in the panel and never came back to this file; DryReef 66 already stores a 655-char MOTD, so max:500 here would silently break a paying customer's next save."),
@@ -126,9 +131,9 @@ egg = {
         ("AI Max", "AI_MAX", "100", "required|integer|min:0|max:500", None),
         ("AI Rate", "AI_RATE", "1.5", "required|numeric", None),
         ("AI Player Spawns", "AI_PLAYER_SPAWNS", "1", "required|string|in:0,1", None),
-        ("Starting Time", "STARTING_TIME", "341", "required|integer|min:0|max:1440", None),
-        ("Dynamic Time Of Day", "DYNAMIC_TIME", "0", "required|string|in:0,1", None),
-        ("Day Length (min)", "DAY_LENGTH", "30", "required|integer|min:1", None),
+        ("Starting Time (no effect)", "STARTING_TIME", "341", "required|integer|min:0|max:1440", NO_CLOCK),
+        ("Dynamic Time Of Day (no effect)", "DYNAMIC_TIME", "0", "required|string|in:0,1", NO_CLOCK),
+        ("Day Length (no effect)", "DAY_LENGTH", "30", "required|integer|min:1", NO_CLOCK),
         ("Grouping Mod", "GROUPING_MOD", "none", "required|string|in:none,universal,diet,herbie", "Mutually-exclusive grouping mod"),
         ("Enabled Mods", "ENABLED_MODS", "", "nullable|string", "CSV: UniversalDevColors,EnhancedPara,EnhancedAustro,EnhancedBary,ExtremeUtah,UtahGore,PachyBoneBreak,AnkyBonebreak"),
         ("Primal Mod (DLL)", "ENABLE_PRIMAL_MOD", "0", "required|string|in:0,1", "Install + inject the Primal DLL mod (version-checked from R2 each boot)"),
