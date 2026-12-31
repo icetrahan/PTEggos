@@ -100,7 +100,8 @@ try {
     Check 'pick Boar,Deer renders AnimalRoster=Boar,Deer in the pak section' ($pak -ccontains 'AnimalRoster=Boar,Deer') ($pak -join ' / ')
     Check 'exactly one AnimalRoster line in the whole file' ((RosterLines $r.Engine).Count -eq 1)
     Check 'the console names the pick and who owns the key' ((NoteLine $r.Out) -match 'AnimalRoster Boar,Deer \(the panel''s pick\)\. The panel owns this key') (NoteLine $r.Out)
-    Check 'the token and the poll URL are still the first two keys' ($pak[0] -ceq "ApiToken=$KEY" -and $pak[1] -ceq "PollURL=$planeUp/v1/commands/text") ($pak[0..1] -join ' / ')
+    Check 'the token is still the first key' ($pak[0] -ceq "ApiToken=$KEY") $pak[0]
+    Check 'no address for the mod to call is written: it reads none' ($r.Engine -notmatch '(?im)^\s*PollURL\s*=')
     Check 'the file is LF only (a CR would land inside the token)' (-not $r.Engine.Contains("`r"))
     Check 'an owned key is never written to the hand-set copy' ((RosterLines $r.Carry).Count -eq 0) $r.Carry
 

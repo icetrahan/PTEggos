@@ -639,9 +639,9 @@ Write-Host ("(config) rendered Game.ini from {0} config (players={1}, classes={2
 #
 #   [/Game/TheIsle/Core/Session/BP_TIGameSession.BP_TIGameSession_C]
 #   ApiToken=<phsk key>
-#   PollURL=<data base>/v1/commands/text
 #
-# Without this section the pak loads but has no token and no poll URL, so it
+# ⛔ No PollURL: the pak has every address it calls built in and reads none (#5376).
+# Without this section the pak loads but has no token, so it
 # never authenticates - which is exactly why a stock-provisioned server showed
 # "no token in engine.ini". We render it from $env:PHSK_KEY every boot (the key
 # is NEVER stored in the template - the template stays secret-free, rule 10).
@@ -856,6 +856,7 @@ if ($ms -and (Has $ms 'animalRoster')) {
 # known hand-set keys - written at every render, and by the supervise loop when
 # the live file changes while the server runs - and is read only when the live
 # file or its pak section is missing. It never holds an owned key (no ApiToken).
+# PollURL is owned though never written: an older file still holds it, and carrying it would keep it alive.
 $pakManaged = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($k in @('ApiToken', 'PollURL', 'ForceDinoList', 'SpeciesCapList', 'AnimalRoster')) { [void]$pakManaged.Add($k) }
 foreach ($k in $pakExtra.Keys) { [void]$pakManaged.Add($k) }
@@ -942,12 +943,10 @@ if ($null -ne $carried) {
 }
 
 if ($env:ENABLE_PRIMAL_MOD -eq '1' -and $phsk) {
-    $dataBase   = (EnvOr $env:PRIMAL_DATA_BASE 'https://data.primalhosted.com').TrimEnd('/')
     $sessHeader = '[/Game/TheIsle/Core/Session/BP_TIGameSession.BP_TIGameSession_C]'
     $sessLines  = New-Object System.Collections.Generic.List[string]
     $sessLines.Add($sessHeader)
     $sessLines.Add("ApiToken=$phsk")
-    $sessLines.Add("PollURL=$dataBase/v1/commands/text")
     if ($pakForceDino) { $sessLines.Add("ForceDinoList=$pakForceDino") }
     foreach ($pk in $pakExtra.Keys) { $sessLines.Add("$pk=$($pakExtra[$pk])") }
     if ($pakAnimalRoster) { $sessLines.Add("AnimalRoster=$pakAnimalRoster") }
@@ -969,7 +968,7 @@ if ($env:ENABLE_PRIMAL_MOD -eq '1' -and $phsk) {
     } else {
         $eng = $eng.TrimEnd() + "`r`n`r`n" + $sessBlock + "`r`n"
     }
-    Write-Host "(config) Engine.ini: Primal session block set (tokenlen=$($phsk.Length), poll=$dataBase/v1/commands/text)"
+    Write-Host "(config) Engine.ini: Primal session block set (tokenlen=$($phsk.Length))"
     Write-Host "(config) Engine.ini: pak keys ForceDinoList=$pakForceDino $(($pakExtra.Keys | ForEach-Object { "$_=$($pakExtra[$_])" }) -join ' ')"
     # Rule 13: one line every boot, so no pick, the pick and a refused value never share a silence.
     Write-Host "(config) Engine.ini: AnimalRoster $animalRosterNote. The panel owns this key."
@@ -1435,14 +1434,14 @@ if ($pakGate.open) {
 
 # ---------------------------------------------------------------------------
 # PRIMAL COMM-BAN DLL (BACKLOG A38; DECISIONS 2026-09-17 R1-R6, Ice's words:
-# "injector on a NEW egg variable, Evrima only, its own binary, default OFF").
+# "injector on a NEW egg variable, Evrima only, its own binary").
 #
 # A small, isolated DLL (IsleModRebuild_send/commban_dll) that hooks ProcessEvent
 # and swallows GetChatMessage frames from comm-banned players. It reads the list
 # from the data plane (GET /v1/comms-bans, this server's own phsk key), heartbeats
 # every 30 s, and posts every swallowed line off-box. Nothing else.
 #
-# GATE = PRIMAL_COMMBAN (ops-only egg variable, default EMPTY = off).
+# GATE = PRIMAL_COMMBAN (ops-only egg variable, default 1 = on; empty = off).
 # [!] NEVER ENABLE_PRIMAL_MOD: that flag is the pak lane's, and tying this DLL to it
 #    would arm an injector on every pak server the day it was set (rule from the
 #    09-07 audit: "arming a customer needs a binary push", i.e. its own switch).

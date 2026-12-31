@@ -141,7 +141,9 @@ Restore both from `primal-credentials.env` before importing this egg for real us
 
 ## Comm-ban DLL lane (`PRIMAL_COMMBAN`, 2026-09-18 — BACKLOG A38, DECISIONS 09-17 R5)
 
-An ops-only egg variable (`user_viewable`/`user_editable` false, default **empty = off**).
+An ops-only egg variable (`user_viewable`/`user_editable` false, default **`1` = on**; empty or `0` = off).
+⚠️ It does not follow `ENABLE_PRIMAL_MOD`: a server with our mod off still gets the DLL, and is still enrolled
+for chat and kills, until this is emptied (#5375).
 `1` makes the wrapper place `commban.dll` into `TheIsle\Binaries\Win64` from the sha-pinned
 R2 manifest `primal-commban/latest.json` (same shape as sigbypass: `{version, files:[{name,url,
 sha256,size}]}`, re-verified every boot), write `commban.ini` beside it from the server's own
