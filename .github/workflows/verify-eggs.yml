@@ -48,12 +48,37 @@ jobs:
       - name: egg 42 — the pak mounts only on a game build it is proven on
         if: always()
         run: bash isles/evrima-linux/test_pakgate.sh
+      - name: egg 42 — an operator's own mod settings outlive a clean game exit
+        if: always()
+        run: bash isles/evrima-linux/test_carryforward.sh
+      - name: egg 42 — a clean game download keeps the files a fresh one does not bring back
+        if: always()
+        run: bash isles/evrima-linux/test_cleanupdate.sh
+      - name: every egg — a setting's text says what it does, and its real default
+        if: always()
+        run: python .github/scripts/test_egg_texts.py
       - name: image deathmatch — patched locally, the lane is the fallback
         if: always()
         run: bash .github/scripts/test_image_localpatch.sh
       - name: egg 41 — Legacy (Windows / feathers)
         if: always()
         run: python .github/scripts/verify_legacy_egg.py
+
+  # The whole Linux start script in the image the servers run, against a made-up answer of the data plane.
+  render-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: egg 42 — the panel's settings reach the files the game reads
+        run: |
+          mkdir -p "$RUNNER_TEMP/rt"
+          curl -fsSL -o "$RUNNER_TEMP/rt/jq" https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64
+          want=$(sed -n 's/^JQ_SHA256="\(.*\)"$/\1/p' isles/evrima-linux/start-evrima.sh)
+          echo "$want  $RUNNER_TEMP/rt/jq" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/rt/jq"
+          docker run --rm --network none -v "$PWD/isles/evrima-linux:/egg:ro" -v "$RUNNER_TEMP/rt:/work" \
+            --entrypoint /bin/bash ghcr.io/icetrahan/steamcmd:debian /egg/render_test.sh /egg/start-evrima.sh
 
   # The egg 40 half runs the whole wrapper, which needs Windows (and Windows PowerShell 5.1, what the servers run).
   verify-windows:

@@ -29,12 +29,18 @@
 #       /egg/render_test.sh /egg/start-evrima.sh
 #
 # It needs `_primal/jq` alongside it (the same pinned static build the wrapper
-# fetches) at $JQ_BIN, default /work/jq.
+# fetches) at $JQ_BIN, default /work/jq. $RT_CURL and $RT_PATH name another curl
+# and tool path for a machine that is not that image. CI: verify-eggs.yml.
 # ─────────────────────────────────────────────────────────────────────────────
 set -u
 WRAPPER="${1:-$(dirname "$0")/start-evrima.sh}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 JQ_BIN="${JQ_BIN:-/work/jq}"
+RT_CURL="${RT_CURL:-/usr/bin/curl}"
+RT_PATH="${RT_PATH:-/usr/local/bin:/usr/bin:/bin}"
+for NEED in "$JQ_BIN" "$RT_CURL"; do
+    [ -x "$NEED" ] || { echo "render_test: NOT RUN - $NEED is missing"; exit 2; }
+done
 PASS=0; FAIL=0
 # One folder per run, removed on exit: each case writes a 160 MB binary, which is not sparse on every filesystem.
 RUN_T="$(mktemp -d "${TMPDIR:-/tmp}/render-test.XXXXXX")"
@@ -73,6 +79,7 @@ render() { # $1 = tag, $2 = "canon" | "nocanon", $3.. = extra NAME=VALUE for the
     # Section 6's volume states: a plane answer changed by a jq filter, a boot cache and a live Engine.ini.
     [ -n "${RT_BOOT_JQ:-}" ] && [ "$2" = "canon" ] && "$JQ_BIN" "$RT_BOOT_JQ" "$HERE/boot-config.fixture.json" > "$T/canon/v1/boot-config"
     [ -n "${RT_CACHE:-}" ] && cp "$RT_CACHE" "$T/_primal/boot-config.cache.json"
+    [ -n "${RT_CARRY:-}" ] && cp "$RT_CARRY" "$T/_primal/engine-carry.ini"
     [ -n "${RT_ENGINE:-}" ] && { mkdir -p "$T/TheIsle/Saved/Config/LinuxServer"; cp "$RT_ENGINE" "$T/TheIsle/Saved/Config/LinuxServer/Engine.ini"; }
     # Section 4's two template states: no game-session header, and a hand-set line.
     [ "${RT_NO_SESSION:-}" = "1" ] && sed -i 's#^\[/script/theisle\.tigamesession\]#[/script/theisle.somethingelse]#' "$T/_primal/Game.ini.tmpl"
@@ -82,7 +89,7 @@ render() { # $1 = tag, $2 = "canon" | "nocanon", $3.. = extra NAME=VALUE for the
     truncate -s 160M "$T/TheIsle/Binaries/Linux/TheIsleServer-Linux-Shipping"
     # A FAKE key, assembled at runtime: no phsk_-shaped literal may sit in a
     # file in this PUBLIC repo (rule 10 / #1064).
-    env -i PATH="${RT_SHIM:+$RT_SHIM:}/usr/local/bin:/usr/bin:/bin" HOME=/tmp \
+    env -i PATH="${RT_SHIM:+$RT_SHIM:}$RT_PATH" HOME=/tmp \
         PRIMAL_ROOT="$T" PRIMAL_RENDER_ONLY=1 PRIMAL_WRAPPER_AUTOUPDATE=0 \
         AUTO_UPDATE=0 UPDATE_GATE=0 PRIMAL_ALLOW_VANILLA=1 \
         ENABLE_PRIMAL_MOD=1 PHSK_KEY="phsk_$(printf 'a%.0s' $(seq 1 48))" \
@@ -262,11 +269,11 @@ for a in "\$@"; do
         *"/commands/binary/download/"*)   exit 7 ;;
     esac
 done
-exec /usr/bin/curl "\$@"
+exec "$RT_CURL" "\$@"
 SHIM
     chmod +x "$T/shim/curl"
 
-    env -i PATH="$T/shim:/usr/local/bin:/usr/bin:/bin" HOME=/tmp \
+    env -i PATH="$T/shim:$RT_PATH" HOME=/tmp \
         PRIMAL_ROOT="$T" PRIMAL_RENDER_ONLY=1 PRIMAL_WRAPPER_AUTOUPDATE=0 \
         AUTO_UPDATE=0 PRIMAL_ALLOW_VANILLA=0 \
         ENABLE_PRIMAL_MOD=0 SERVER_PORT=7777 PRIMAL_DATA_BASE="file://$T/canon" \
@@ -346,14 +353,14 @@ mass_lines() { grep -cE '^[[:space:]]*MassMigrationTime[[:space:]]*=' "$1"; }
 # Section 4's boots answer the binary lane at once: the lever is downstream of it, and an
 # unreachable lane costs five 10 s retries per boot.
 RT_SHIM="$RUN_T/rt-shim"; rm -rf "$RT_SHIM"; mkdir -p "$RT_SHIM"
-cat > "$RT_SHIM/curl" <<'SHIM'
+cat > "$RT_SHIM/curl" <<SHIM
 #!/bin/bash
-for a in "$@"; do
-    case "$a" in
+for a in "\$@"; do
+    case "\$a" in
         *"/commands/binary/check") printf '{"status":"up_to_date","modded_hash":null,"expected_modded_hash":null,"download_url":null}'; exit 0 ;;
     esac
 done
-exec /usr/bin/curl "$@"
+exec "$RT_CURL" "\$@"
 SHIM
 chmod +x "$RT_SHIM/curl"
 
@@ -486,12 +493,12 @@ for a in "\$@"; do
             esac ;;
     esac
 done
-exec /usr/bin/curl "\$@"
+exec "$RT_CURL" "\$@"
 SHIM
     chmod +x "$T/shim/curl"
 
     # shellcheck disable=SC2086
-    env -i PATH="$T/shim:/usr/local/bin:/usr/bin:/bin" HOME=/tmp \
+    env -i PATH="$T/shim:$RT_PATH" HOME=/tmp \
         PRIMAL_ROOT="$T" PRIMAL_WRAPPER_AUTOUPDATE=0 AUTO_UPDATE=0 PRIMAL_ALLOW_VANILLA=0 \
         ENABLE_PRIMAL_MOD=0 SERVER_PORT=7777 PRIMAL_DATA_BASE="file://$T/canon" \
         SERVER_NAME="EGGVAR-NAME" MAX_PLAYERS=99 PHSK_KEY="$REP_KEY" $5 \
@@ -568,7 +575,7 @@ T=$(rep_render j1 vanilla_unknown recorded runs ""); # the refusal
 echo recorded > "$T/plane_mode"; echo 0 > "$T/plane_calls"; rm -f "$T"/plane_req.*
 MH=$(md5sum "$T/TheIsle/Binaries/Linux/TheIsleServer-Linux-Shipping" | awk '{print $1}')
 printf '{"status":"up_to_date","modded_hash":"%s","expected_modded_hash":"%s","download_url":null}' "$MH" "$MH" > "$T/lane_check"
-env -i PATH="$T/shim:/usr/local/bin:/usr/bin:/bin" HOME=/tmp PRIMAL_ROOT="$T" PRIMAL_WRAPPER_AUTOUPDATE=0 AUTO_UPDATE=0 \
+env -i PATH="$T/shim:$RT_PATH" HOME=/tmp PRIMAL_ROOT="$T" PRIMAL_WRAPPER_AUTOUPDATE=0 AUTO_UPDATE=0 \
     PRIMAL_ALLOW_VANILLA=0 ENABLE_PRIMAL_MOD=0 SERVER_PORT=7777 PRIMAL_DATA_BASE="file://$T/canon" PHSK_KEY="$REP_KEY" \
     bash "$T/_primal/start-evrima.sh" > "$T/boot2.log" 2>&1
 echo $? > "$T/exit"; L="$T/boot2.log"
@@ -583,7 +590,7 @@ want "⭐ and the game was launched"         'FAKE-GAME-LAUNCHED'               
 
 echo "-- 5k. the next launch, with no marker, sends nothing --"
 echo 0 > "$T/plane_calls"; rm -f "$T"/plane_req.*
-env -i PATH="$T/shim:/usr/local/bin:/usr/bin:/bin" HOME=/tmp PRIMAL_ROOT="$T" PRIMAL_WRAPPER_AUTOUPDATE=0 AUTO_UPDATE=0 \
+env -i PATH="$T/shim:$RT_PATH" HOME=/tmp PRIMAL_ROOT="$T" PRIMAL_WRAPPER_AUTOUPDATE=0 AUTO_UPDATE=0 \
     PRIMAL_ALLOW_VANILLA=0 ENABLE_PRIMAL_MOD=0 SERVER_PORT=7777 PRIMAL_DATA_BASE="file://$T/canon" PHSK_KEY="$REP_KEY" \
     bash "$T/_primal/start-evrima.sh" > "$T/boot3.log" 2>&1
 [ "$(rstarts "$T")" = "0" ] && ok "a server that did not refuse sends no start report" || bad "$(rstarts "$T") start report(s), want 0"
@@ -594,7 +601,7 @@ T=$(rep_render l1 vanilla_unknown recorded runs "")
 echo down > "$T/plane_mode"
 MH=$(md5sum "$T/TheIsle/Binaries/Linux/TheIsleServer-Linux-Shipping" | awk '{print $1}')
 printf '{"status":"up_to_date","modded_hash":"%s","expected_modded_hash":"%s","download_url":null}' "$MH" "$MH" > "$T/lane_check"
-env -i PATH="$T/shim:/usr/local/bin:/usr/bin:/bin" HOME=/tmp PRIMAL_ROOT="$T" PRIMAL_WRAPPER_AUTOUPDATE=0 AUTO_UPDATE=0 \
+env -i PATH="$T/shim:$RT_PATH" HOME=/tmp PRIMAL_ROOT="$T" PRIMAL_WRAPPER_AUTOUPDATE=0 AUTO_UPDATE=0 \
     PRIMAL_ALLOW_VANILLA=0 ENABLE_PRIMAL_MOD=0 SERVER_PORT=7777 PRIMAL_DATA_BASE="file://$T/canon" PHSK_KEY="$REP_KEY" \
     bash "$T/_primal/start-evrima.sh" > "$T/boot2.log" 2>&1
 want "says the plane could NOT be told"    'could NOT tell the data plane this server is launching again' "$T/boot2.log"
@@ -633,8 +640,7 @@ if ar_pak "$T" | grep -qxF 'AnimalRoster=Boar,Deer'; then ok "pick Boar,Deer ren
 else bad "no AnimalRoster=Boar,Deer in the pak section"; fi
 [ "$(ar_count "$T")" = "1" ] && ok "exactly one AnimalRoster line in the file" || bad "$(ar_count "$T") AnimalRoster line(s), want 1"
 want "the boot names the pick and who owns the key" "(config) Engine.ini: AnimalRoster Boar,Deer (the panel's pick). The panel owns this key (A431)" "$T/boot.log"
-[ "$(ar_pak "$T" | sed -n 1s/=.*//p)" = "ApiToken" ] && [ "$(ar_pak "$T" | sed -n 2s/=.*//p)" = "PollURL" ] \
-    && ok "the token and the poll URL are still the first two keys" || bad "the pak section no longer starts with the token and the poll URL"
+[ "$(ar_pak "$T" | sed -n 1s/=.*//p)" = "ApiToken" ] && ok "the token is still the first key" || bad "the pak section no longer starts with the token"
 if grep -q $'\r' "$(ar_engine "$T")"; then bad "a CR in Engine.ini"; else ok "Engine.ini is LF only"; fi
 ALL='Boar,Deer,Chicken,Rabbit,Seaturtle,GoatBaby'
 T=$(ar_boot a2 "\"$ALL\"")
@@ -722,6 +728,26 @@ T=$(render ar-e3 nocanon)
 echo "-- 6f. mod off: no pak section, so no line and no claim of one --"
 T=$(ar_boot f '"Boar"' ENABLE_PRIMAL_MOD=0)
 [ "$(ar_count "$T")" = "0" ] && [ -z "$(ar_note "$T")" ] && ok "ENABLE_PRIMAL_MOD=0 => no line, no AnimalRoster log line" || bad "mod off: $(ar_note "$T")"
+
+echo
+echo "== 7. HAND-SET PAK KEYS outlive a clean game exit, which deletes Engine.ini (#3409) =="
+# End to end, two boots; every other case is test_carryforward.sh's.
+keys_of() { ar_pak "$1" | grep -E '^(CmdBudget|WireVersion|PrimalModLogging|PollURL)=' | paste -sd' ' -; }
+copy_of() { cat "$1/_primal/engine-carry.ini" 2>/dev/null; }
+carry_boot() { local tag="$1"; shift; RT_BOOT_JQ='.config.mod_settings.animalRoster = null' render "cy-$tag" canon "$@"; }
+
+echo "-- 7a. a live file with two keys of an operator, and an old PollURL --"
+printf '%s\nApiToken=old\nPollURL=https://old.invalid/v1/commands/text\nCmdBudget = 25\nWireVersion=2\nWireVersion=9\n; Note=1\n\n[Core.Log]\nPrimalModLogging=Verbose\n' "$SEC" > "$RUN_T/cy-live"
+T=$(RT_ENGINE="$RUN_T/cy-live" carry_boot a)
+[ "$(keys_of "$T")" = "CmdBudget=25 WireVersion=2" ] && ok "both keys are kept, each once, and the old PollURL is gone" || bad "kept: $(keys_of "$T")"
+want "the boot names them, not their values" '(config) Engine.ini: carried forward 2 hand-set pak key(s): CmdBudget, WireVersion' "$T/boot.log"
+[ "$(copy_of "$T")" = "$SEC"$'\nCmdBudget=25\nWireVersion=2' ] && ok "the second copy holds exactly those two" || bad "the copy: $(copy_of "$T")"
+cp "$T/_primal/engine-carry.ini" "$RUN_T/cy-copy" 2>/dev/null || : > "$RUN_T/cy-copy"
+
+echo "-- 7b. the file is gone: the keys come from the copy, and it is said --"
+T=$(RT_CARRY="$RUN_T/cy-copy" carry_boot b)
+[ "$(keys_of "$T")" = "CmdBudget=25 WireVersion=2" ] && ok "both keys are back" || bad "kept: $(keys_of "$T")"
+want "the boot says where they came from" 'is MISSING at boot (a clean game exit deletes it) - carried forward 2 hand-set pak key(s) from _primal/engine-carry.ini: CmdBudget, WireVersion' "$T/boot.log"
 
 echo
 echo "render_test: $PASS passed, $FAIL failed"
