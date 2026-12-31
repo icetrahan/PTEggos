@@ -48,7 +48,7 @@ This egg's images are NOT in that matrix — but push deliberately anyway.
 5. **Render `Game.ini`** from egg variables (defaults byte-matched to egg 40's;
    regenerated every boot, the customer edits variables, #356 T1(a)).
 6. **Render `Engine.ini`** + the pak session block
-   (`ApiToken`/`PollURL`/`ForceDinoList`/`BodySweep*` + `PRIMAL_MOD_INI`
+   (`ApiToken`/`ForceDinoList`/`BodySweep*` + `PRIMAL_MOD_INI`
    overrides), LF-only — a CR lands inside the token → 401 (#411/#436).
 7. **Mod pak from R2** (`primal-mod-evrima-pak/latest.json`, stage → sha-verify
    every file → place atomically; never a partial triplet; fail-soft).

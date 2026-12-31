@@ -1385,53 +1385,67 @@ fi
 if [ "${ENABLE_PRIMAL_MOD:-0}" = "1" ] && [ -n "$PHSK" ]; then
     SESS_BLOCK="[/Game/TheIsle/Core/Session/BP_TIGameSession.BP_TIGameSession_C]"$'\n'
     SESS_BLOCK+="ApiToken=$PHSK"$'\n'
-    SESS_BLOCK+="PollURL=$DATA_BASE/v1/commands/text"$'\n'
     [ -n "$PAK_FORCE_DINO" ] && SESS_BLOCK+="ForceDinoList=$PAK_FORCE_DINO"$'\n'
     for K in "${PAK_EXTRA_ORDER[@]}"; do
         SESS_BLOCK+="$K=${PAK_EXTRA[$K]}"$'\n'
     done
     [ -n "$PAK_ANIMAL_ROSTER" ] && SESS_BLOCK+="AnimalRoster=$PAK_ANIMAL_ROSTER"$'\n'
 
-    # --- CARRY FORWARD every hand-set pak key this script does not own (#1137) -
-    # The emit REPLACES the whole section, so any key not re-emitted is destroyed
-    # on every boot. Until now this egg destroyed all of them, which makes a new
-    # pak knob unsettable from this box (BUILD 120's IrisCensus* scalars are the
-    # pattern: hand-added, worked for one boot, then reverted).
+    # --- CARRY FORWARD every hand-set pak key this script does not own (#1137, #3409) ---
+    # The emit REPLACES the whole section, so any key not re-emitted is destroyed on every boot.
     #
-    # The set below is "keys this script OWNS", NOT "keys it emitted this boot",
-    # and that distinction is the whole correctness of this block: ForceDinoList,
-    # SpeciesCapList and AnimalRoster are deliberately OMITTED when empty, so
-    # judging by what was emitted would carry their OLD value forward for ever and
-    # make them silently un-clearable.
+    # The set below is "keys this script OWNS", NOT "keys it emitted this boot": ForceDinoList, SpeciesCapList and
+    # AnimalRoster are deliberately OMITTED when empty, so judging by what was emitted would carry their OLD value
+    # forward for ever. PollURL is owned though never written: an older file still holds it.
     #
-    # A carried key is operator-writable through the file manager, so the pak
-    # must never read a key whose VALUE is a console command - config selects
-    # from a CLOSED SET the pak owns. That rule lives with the pak; it is stated
-    # here because this is where the persistence it depends on is introduced.
-    PAK_MANAGED=" apitoken polluri pollurl forcedinolist speciescaplist animalroster "
+    # A carried key is operator-writable through the file manager, so the pak must never read a key whose VALUE is
+    # a console command.
+    PAK_MANAGED=" apitoken pollurl forcedinolist speciescaplist animalroster "
     for K in "${PAK_EXTRA_ORDER[@]}"; do
         PAK_MANAGED="$PAK_MANAGED$(echo "$K" | tr '[:upper:]' '[:lower:]') "
     done
-    CARRIED=""
-    CARRIED_N=0
-    if [ -f "$CONFIG_DIR/Engine.ini" ]; then
-        # Scoped to the pak's OWN section: a bare whole-file scan would match a
-        # same-named key in [Core.Log] and silently promote it in here.
-        while IFS= read -r LN; do
-            case "$LN" in ''|\;*|\#*|\[*) continue ;; esac
-            case "$LN" in *=*) : ;; *) continue ;; esac
-            CK="${LN%%=*}"
-            CK=$(printf '%s' "$CK" | sed 's/[[:space:]]*$//')
-            [ -z "$CK" ] && continue
-            case "$PAK_MANAGED" in *" $(echo "$CK" | tr '[:upper:]' '[:lower:]') "*) continue ;; esac
-            CARRIED+="$LN"$'\n'
-            CARRIED_N=$((CARRIED_N + 1))
-        done < <(awk 'BEGIN{inb=0}
-            /^[[:space:]]*\[\/Game\/TheIsle\/Core\/Session\/BP_TIGameSession\.BP_TIGameSession_C\]/{inb=1; next}
-            /^[[:space:]]*\[/{inb=0}
-            inb' "$CONFIG_DIR/Engine.ini")
+    # The live file cannot be the only source: a clean game exit DELETES it. This copy is written at every render and
+    # read only when the live file or its pak section is missing. It never holds an owned key (no ApiToken).
+    # ⚠️ The game replaces this script (exec), so an edit made while the server runs is lost if that run ends cleanly.
+    CARRY_FILE="$PRIM/engine-carry.ini"
+
+    # The hand-set keys of one ini, "Key=Value" a line; the first copy of a key counts, as in the game. Fails when
+    # there is no file or no pak section in it. No keys and success = somebody cleared them, which is an answer.
+    hand_set_pak_keys() {
+        [ -f "$1" ] || return 1
+        tr -d '\r' < "$1" | awk -v managed="$PAK_MANAGED" '
+            /^[[:space:]]*\[/ { on = ($0 ~ /^[[:space:]]*\[\/Game\/TheIsle\/Core\/Session\/BP_TIGameSession\.BP_TIGameSession_C\]/); if (on) found = 1; next }
+            !on || /^[[:space:]]*[;#]/ || !/=/ { next }
+            {
+                k = $0; sub(/=.*/, "", k); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+                v = substr($0, index($0, "=") + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+                if (k == "" || index(managed, " " tolower(k) " ") || seen[tolower(k)]++) next
+                print k "=" v
+            }
+            END { exit !found }'
+    }
+    # KEY NAMES ONLY: a carried value could be a secret, and this goes to the console.
+    carried_note() { [ -n "$1" ] && echo "$(grep -c . <<<"$1") hand-set pak key(s)$2: $(sed 's/=.*//' <<<"$1" | paste -sd, - | sed 's/,/, /g')" || echo "0 hand-set pak key(s)$2: none"; }
+
+    if CARRIED=$(hand_set_pak_keys "$CONFIG_DIR/Engine.ini"); then
+        if [ -n "$CARRIED" ]; then CARRY_NOTE="carried forward $(carried_note "$CARRIED" "")"
+        else CARRY_NOTE="carry-forward ran, no hand-set pak keys present"; fi
+    else
+        if [ -f "$CONFIG_DIR/Engine.ini" ]; then CARRY_NOTE="has no pak section"
+        else CARRY_NOTE="is MISSING at boot (a clean game exit deletes it)"; fi
+        if CARRIED=$(hand_set_pak_keys "$CARRY_FILE"); then
+            CARRY_NOTE="$CARRY_NOTE - carried forward $(carried_note "$CARRIED" " from _primal/engine-carry.ini")"
+        else
+            CARRIED=""
+            CARRY_NOTE="$CARRY_NOTE and there is no _primal/engine-carry.ini - no hand-set pak key could be carried"
+        fi
     fi
-    [ -n "$CARRIED" ] && SESS_BLOCK+="$CARRIED"
+    [ -n "$CARRIED" ] && SESS_BLOCK+="$CARRIED"$'\n'
+    # Header-only when nothing is hand-set, so "cleared" never reads back as "no copy".
+    if ! { printf '[%s]\n' "/Game/TheIsle/Core/Session/BP_TIGameSession.BP_TIGameSession_C"; [ -z "$CARRIED" ] || printf '%s\n' "$CARRIED"; } > "$CARRY_FILE.tmp" \
+        || ! mv -f "$CARRY_FILE.tmp" "$CARRY_FILE"; then
+        warn "(config) could not write _primal/engine-carry.ini - a clean exit before the next boot would lose the hand-set pak keys"
+    fi
 
     # Idempotent: strip any existing copy of the section from the template
     # first (UE takes the first copy, so a duplicate would silently win with
@@ -1441,13 +1455,14 @@ if [ "${ENABLE_PRIMAL_MOD:-0}" = "1" ] && [ -n "$PHSK" ]; then
         /^\[/{skip=0}
         !skip' <<<"$ENG")
     ENG="$(printf '%s' "$ENG" | sed -e 's/[[:space:]]*$//')"$'\n\n'"$SESS_BLOCK"
-    log "Engine.ini: Primal session block set (tokenlen=${#PHSK}, poll=$DATA_BASE/v1/commands/text)"
+    log "Engine.ini: Primal session block set (tokenlen=${#PHSK})"
     PAK_KV=""
     for K in "${PAK_EXTRA_ORDER[@]}"; do PAK_KV+="$K=${PAK_EXTRA[$K]} "; done
     log "Engine.ini: pak keys (source=$CFG_SOURCE) ForceDinoList=$PAK_FORCE_DINO $PAK_KV"
     # Rule 13: one line every boot, so no pick, the pick and a refused value never share a silence.
     log "(config) Engine.ini: AnimalRoster $ANIMAL_ROSTER_NOTE. The panel owns this key"
-    [ "$CARRIED_N" -gt 0 ] && log "Engine.ini: carried forward $CARRIED_N hand-set pak key(s) this script does not own"
+    # One line every boot, so "nothing was hand-set" and "the file was gone" never share a silence.
+    log "(config) Engine.ini: $CARRY_NOTE"
 
     # Tree knockdown: the switch the pak reads (TreeKnockdownOn) also sets the game's own master cvar, which covers
     # bumps, ability hits and destruction. Off renders ti.TreeDestruction.Enabled=0; on omits it (the game's default 1).
