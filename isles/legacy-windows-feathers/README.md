@@ -25,6 +25,7 @@ filenames existed nowhere in PTEggos.
 | `PRIMAL_MOD_PIPELINE.md` | the mod/pak pipeline notes |
 | `test_mods.py`, `test_dll_pipeline.ps1` | pipeline tests |
 | `test_dino_packs.ps1` | `legacyEnabledMods` naming a dino pack (`$DINO_PACKS`) installs all its files from `_mods/<key>` into `Paks/~mods` or none, copies `Saved/Databases` first, and puts the pack's `ServerActors` line under the owner's; runs the wrapper's own lines |
+| `../test_bad_answers.ps1` | runs the whole wrapper in render-only mode against broken answers of the plane; the last good copy stays and is used (`-Edition legacy`) |
 | `test_owner_mods.ps1` | the boot applies the panel's queued owner-mod remove/replace (`_owner_mods/queue.txt`) before the game starts; runs the wrapper's own lines |
 
 ## ⛔ Deliberately NOT imported

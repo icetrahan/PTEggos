@@ -138,6 +138,11 @@ $queryPort = EnvOr $env:SERVER_PORT_1 ([string]([int]$gamePort + 1))
 #   EGGVARS  -> no plane, no cache; render the egg vars and SHOUT
 $primalDir = Join-Path $root '_primal'
 New-Item -ItemType Directory -Force -Path $primalDir | Out-Null
+# Our config and nothing else: a 200 can also carry a proxy's error page, half a file or nothing at all.
+function Test-BootConfig($c) {
+    $t = [System.Management.Automation.PSCustomObject]
+    return ($c -is $t) -and ($c.config -is $t) -and ($c.config.server_settings -is $t)
+}
 $bootCache = Join-Path $primalDir 'boot-config.cache.json'
 $cfgSource = 'eggvars'
 $canon     = $null
@@ -154,6 +159,7 @@ if ($env:PRIMAL_BOOT_CONFIG_FILE) {
     try {
         $ProgressPreference = 'SilentlyContinue'
         $canon = Invoke-RestMethod -Uri "$dataBase/v1/boot-config" -Headers @{ Authorization = "Bearer $phsk" } -TimeoutSec 20
+        if (-not (Test-BootConfig $canon)) { $canon = $null; throw 'the answer is not a config (an error page, or cut short)' }
         $cfgSource = 'fetched'
         # Cache only a FETCH - a degraded boot must never overwrite last-known-good.
         try { ($canon | ConvertTo-Json -Depth 12) | Out-File -FilePath $bootCache -Encoding utf8 -Force } catch {
@@ -164,6 +170,7 @@ if ($env:PRIMAL_BOOT_CONFIG_FILE) {
         if (Test-Path $bootCache) {
             try {
                 $canon = Get-Content $bootCache -Raw | ConvertFrom-Json
+                if (-not (Test-BootConfig $canon)) { throw 'it holds no config' }
                 $cfgSource = 'cache'
                 $age = (New-TimeSpan -Start (Get-Item $bootCache).LastWriteTimeUtc -End (Get-Date).ToUniversalTime())
                 Write-Host ""

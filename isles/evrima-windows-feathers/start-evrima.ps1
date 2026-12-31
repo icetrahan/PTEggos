@@ -184,6 +184,11 @@ $cfg = @{
 #   2. CACHED   -> plane unreachable; render the cache and SAY how old it is
 #   3. DEFAULTS -> no plane, no cache (first boot only); render defaults and SHOUT
 # ---------------------------------------------------------------------------
+# Our config and nothing else: a 200 can also carry a proxy's error page, half a file or nothing at all.
+function Test-BootConfig($c) {
+    $t = [System.Management.Automation.PSCustomObject]
+    return ($c -is $t) -and ($c.config -is $t) -and ($c.config.server_settings -is $t)
+}
 $bootCache = Join-Path $tmpl 'boot-config.cache.json'
 $cfgSource = 'defaults'
 $canon     = $null
@@ -193,6 +198,7 @@ if ($phsk) {
     try {
         $ProgressPreference = 'SilentlyContinue'
         $canon = Invoke-RestMethod -Uri "$dataBaseCfg/v1/boot-config" -Headers @{ Authorization = "Bearer $phsk" } -TimeoutSec 20
+        if (-not (Test-BootConfig $canon)) { $canon = $null; throw 'the answer is not a config (an error page, or cut short)' }
         $cfgSource = 'fetched'
         # Cache only a FETCH. Writing the cache on any other path would let a
         # degraded boot overwrite the last known-good with something worse.
@@ -204,6 +210,7 @@ if ($phsk) {
         if (Test-Path $bootCache) {
             try {
                 $canon = Get-Content $bootCache -Raw | ConvertFrom-Json
+                if (-not (Test-BootConfig $canon)) { throw 'it holds no config' }
                 $cfgSource = 'cache'
                 $age = (New-TimeSpan -Start (Get-Item $bootCache).LastWriteTimeUtc -End (Get-Date).ToUniversalTime())
                 Write-Host ""

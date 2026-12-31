@@ -57,6 +57,7 @@ Those three are the images the Linux eggs build from. Push deliberately.
 | `test_bootreport.ps1` | runs the wrapper's real signature-bypass and server-binary lines; each failure reaches a local listener as a boot report (#4288, #4305) |
 | `test_animalroster.ps1` | runs the whole wrapper in render-only mode against a local stand-in for the plane and reads the Engine.ini the game would read (A431) |
 | `test_maplabel.ps1` | the same render-only run for `browserMapLabel`, the Map text the server list shows; `../evrima-linux/test_maplabel.sh` is the Linux half |
+| `../test_bad_answers.ps1` | the same render-only run against nine answers of the plane, eight of them broken: Game.ini keeps the admins and slots of the last good copy, that copy stays, and the log says why. `-Edition evrima` or `legacy` |
 | `test_regionspawn.ps1` | the same render-only run for the three region spawning keys in Game.ini (A836) |
 | `test_dltimeout.ps1` | runs the wrapper's real sigbypass + pak lines against a local server that never answers, stalls or trickles: each boot step returns inside its limit, keeps the old pak and names the file in `wrapper-debug.log` (#4275) |
 
@@ -169,8 +170,8 @@ python isles/evrima-windows-feathers/embed.py    # re-embed + refresh verify.py'
 python isles/evrima-windows-feathers/verify.py   # the gate
 ```
 
-sha256 of the committed wrapper: **`ed6aa9ebc8b18826e85145d26839fdf0adbbea2ceb1efd998c6711a861016030`**
-(122,112 B — boot reports for a missing bypass or binary, #4288, and for no server process, #4305), recorded in `verify.py` as `WRAPPER_SHA` and refreshed by `embed.py`.
+sha256 of the committed wrapper: **`7251bbdb36e0986790b2d0052e09d622b64ef87daceb56670ce8219b0d41d378`**
+(142,684 B), recorded in `verify.py` as `WRAPPER_SHA` and refreshed by `embed.py`.
 ⚠️ **This line was stale by two wrapper versions when it was corrected on 2026-08-12** (it still
 named 46,224 B while the committed wrapper was 59,366 B). `embed.py` refreshes `verify.py` but
 **not this README**, so the drift is silent and recurs — check the byte count against the file,

@@ -64,6 +64,11 @@ jobs:
       - name: egg 40 — the server list's Map text changes only with the map named at launch
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File isles/evrima-windows-feathers/test_maplabel.ps1
+      - name: eggs 40 + 41 — a broken answer at the start keeps the last good settings
+        shell: cmd
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File isles/test_bad_answers.ps1 -Edition evrima || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File isles/test_bad_answers.ps1 -Edition legacy || exit /b 1
       # These lift lines out of start-legacy.ps1, so a change near them breaks them unseen (12-25: #56 did).
       - name: egg 41 — the owner's own mods, always day or night, and the mod's download
         shell: cmd
