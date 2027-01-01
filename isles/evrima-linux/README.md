@@ -180,6 +180,9 @@ are picked; the wrapper writes it into the pak section byte for byte, or not at
 all. It owns the key, so a cleared pick clears the line and a hand-set line is
 dropped. Every boot with the mod on prints one line:
 
+The plane serves `mod_settings.serverFps` (60 or 30) only while the owner's server speed switch is on.
+60 = `t.MaxFPS=60` in Engine.ini's `[ConsoleVariables]`, 30 = no line, not served = untouched (`test_serverfps.sh`).
+
 - `(config) Engine.ini: AnimalRoster Boar,Deer (the panel's pick). ...`
 - `(config) Engine.ini: AnimalRoster not rendered - this boot's config carries no animal pick, ...`
 - `(config) Engine.ini: AnimalRoster SKIPPED - the plane's value (length N) is not a plain comma-separated list of names, ...`

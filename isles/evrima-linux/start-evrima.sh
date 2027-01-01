@@ -1466,6 +1466,26 @@ else
     log "Engine.ini: no Primal session block (mod disabled or no PHSK_KEY)"
 fi
 
+# Server speed: mod_settings.serverFps is the plane's pick while the owner's switch is on (it judges the load, we only write it).
+# 60 = t.MaxFPS=60 in [ConsoleVariables]. 30 = the game's own speed, so the line goes. Not served = the switch is off, and a
+# hand-set line stays as it is. The driver's NetServerMaxTickRate keys change nothing on this game (measured 2026-12-23).
+if c_has mod_settings serverFps; then
+    FPS_WANT=$(c_str mod_settings serverFps)
+    if [ "$FPS_WANT" != "60" ] && [ "$FPS_WANT" != "30" ]; then
+        warn "Engine.ini: SKIPPED server speed '$FPS_WANT' - not 60 or 30; the file keeps what it had"
+    else
+        ENG=$(sed '/^[[:space:]]*[Tt]\.[Mm][Aa][Xx][Ff][Pp][Ss][[:space:]]*=/d' <<<"$ENG")
+        if [ "$FPS_WANT" = "30" ]; then
+            log "Engine.ini: server speed 30 (the game's own; the panel's switch is on, the server is too busy or not judged yet)"
+        elif grep -qx '\[ConsoleVariables\][[:space:]]*' <<<"$ENG"; then
+            ENG=${ENG/"[ConsoleVariables]"/"[ConsoleVariables]"$'\n'"t.MaxFPS=60"}
+            log "Engine.ini: server speed 60 (t.MaxFPS=60)"
+        else
+            warn "Engine.ini: no [ConsoleVariables] section - server speed stays 30"
+        fi
+    fi
+fi
+
 printf '%s\n' "$ENG" | tr -d '\r' > "$CONFIG_DIR/Engine.ini"
 log "wrote Engine.ini (LF endings; a CR would land inside the token - 401)"
 
