@@ -439,7 +439,7 @@ $MOD_CATALOG = @{
     'HerbieGrouping'     = @{ folder = 'HerbieGrouping';     file = 'TheIsle-WindowsServer_zHerbieGrouping' }
     'UniversalDevColors' = @{ folder = 'UniversalDevColors'; file = 'TheIsle-WindowsServer_UniversalDevColors' }
     'AnkyBonebreak'      = @{ folder = 'AnkyBonebreak';      file = 'TheIsle-WindowsServer_zzAnkyBonebreak' }
-    'PachyBoneBreak'     = @{ folder = 'PachyBoneBreak';     file = 'TheIsle-WindowsServer_zPachyBoneBreak' }
+    'PachyBoneBreak' = @{ folder = 'PachyBoneBreak'; variants = @{ none='TheIsle-WindowsServer_zPachyBoneBreak'; herbie='TheIsle-WindowsServer_zPachyBoneBreak_DietHerbieGrouping'; diet='TheIsle-WindowsServer_zPachyBoneBreak_DietHerbieGrouping'; universal='TheIsle-WindowsServer_zPachyBoneBreak' } }
     'EnhancedPara'   = @{ folder = 'EnhancedPara';   variants = @{ none='TheIsle-WindowsServer_zEnhancedPara_DefaultGrouping'; herbie='TheIsle-WindowsServer_zEnhancedPara_DietHerbieGrouping'; diet='TheIsle-WindowsServer_zEnhancedPara_DietHerbieGrouping'; universal='TheIsle-WindowsServer_zEnhancedPara_UniversalGrouping' } }
     'EnhancedAustro' = @{ folder = 'EnhancedAustro'; variants = @{ none='TheIsle-WindowsServer_zzEnhancedAustro_DefaultGrouping'; herbie='TheIsle-WindowsServer_zzEnhancedAustro_DefaultGrouping'; diet='TheIsle-WindowsServer_zzEnhancedAustro_UniversalDietGrouping'; universal='TheIsle-WindowsServer_zzEnhancedAustro_UniversalDietGrouping' } }
     'EnhancedBary'   = @{ folder = 'EnhancedBary';   variants = @{ none='TheIsle-WindowsServer_zzEnhancedBary_DefaultGrouping'; herbie='TheIsle-WindowsServer_zzEnhancedBary_DefaultGrouping'; diet='TheIsle-WindowsServer_zzEnhancedBary_UniversalDietGrouping'; universal='TheIsle-WindowsServer_zzEnhancedBary_UniversalDietGrouping' } }
@@ -466,6 +466,11 @@ if ($wantMods -contains 'ExtremeUtah' -and $wantMods -contains 'UtahGore') {
     Write-Host "(mods) WARNING: ExtremeUtah and UtahGore are incompatible - keeping ExtremeUtah, dropping UtahGore"
     $wantMods.Remove('UtahGore') | Out-Null
 }
+# Beside the Diet and Herbie paks AnkyBonebreak changes one thing: it puts Anky in the carnivores' group (#4715; build_pachy_diet.py checks that).
+if ($grouping -in 'diet', 'herbie' -and $wantMods -contains 'AnkyBonebreak') {
+    while ($wantMods.Remove('AnkyBonebreak')) { }
+    Write-Host "(mods) AnkyBonebreak left out: with grouping=$grouping it only moves Anky to the carnivores"
+}
 
 # stage the mod library from R2 if we need mods and it isn't present (also self-heals a crash-wipe;
 # vanilla servers never download it). MODS_URL can be overridden via the LEGACY_MODS_URL egg var.
@@ -481,6 +486,27 @@ if (@($wantMods | Where-Object { $_ -ne 'PrimalSkins' }).Count -gt 0 -and -not (
         Remove-Item $zip -Force -ErrorAction SilentlyContinue
         Write-Host "(mods) staged $((Get-ChildItem $modsSrc -Directory -ErrorAction SilentlyContinue).Count) mod folders"
     } catch { Write-Host "(mods) ERROR staging mods: $_" }
+}
+
+# PachyBoneBreak from the zip stores the carnivores' group (#4715). With Diet or Herbie our own build of it goes in, the same file with the
+# herbivores' group (build_pachy_diet.py): fetched once, taken only with this sha256, its .sig is the server's own.
+# Without it the zip's file goes in as before, and the log says what that does.
+if ($grouping -in 'diet', 'herbie' -and $wantMods -contains 'PachyBoneBreak') {
+    $pbSha = 'a70b55fe26173a36ce7bb5ae64b844bb609361af56ef383936c9489e9fd5a69f'
+    $pbPak = Join-Path $modsSrc "PachyBoneBreak\$(Mod-Files $MOD_CATALOG['PachyBoneBreak'] $grouping).pak"; $pbSig = Join-Path $paksDir 'TheIsle-WindowsServer.sig'
+    try {
+        if (-not (Test-Path $pbPak) -or (Get-FileHash $pbPak -Algorithm SHA256).Hash -ne $pbSha) {
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -Uri "https://pub-fb6fdcc2ce914775ba41c9813f80dc10.r2.dev/legacy-mods-extra/$pbSha.pak" -OutFile "$pbPak.new" -UseBasicParsing -TimeoutSec 30
+            if ((Get-FileHash "$pbPak.new" -Algorithm SHA256).Hash -ne $pbSha) { throw 'the file has another sha256' }
+            Move-Item "$pbPak.new" $pbPak -Force -ErrorAction Stop
+        }
+        Copy-Item $pbSig ($pbPak -replace 'pak$', 'sig') -Force -ErrorAction Stop
+    } catch {
+        Write-Host "(mods) WARNING: PachyBoneBreak for grouping=$grouping not available ($_) - the old file goes in, and with it Pachy groups with the carnivores"
+        $MOD_CATALOG['PachyBoneBreak'].variants[$grouping] = 'TheIsle-WindowsServer_zPachyBoneBreak'
+    }
+    Remove-Item "$pbPak.new" -Force -ErrorAction SilentlyContinue
 }
 
 # ── PRIMAL SKINS (A1172): our own custom-skins pak, fetched by version like the DLL. The manifest is

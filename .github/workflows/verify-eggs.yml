@@ -76,6 +76,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_owner_mods.ps1 || exit /b 1
           powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_hold_sky.ps1 || exit /b 1
           powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_dll_pipeline.ps1 || exit /b 1
+          powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_bone_break_group.ps1 || exit /b 1
       - name: egg 41 — a dino pack goes in whole or not at all, after the saves are copied
         shell: cmd
         run: powershell -NoProfile -ExecutionPolicy Bypass -File isles/legacy-windows-feathers/test_dino_packs.ps1
