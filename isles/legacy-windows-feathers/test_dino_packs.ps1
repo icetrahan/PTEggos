@@ -25,7 +25,7 @@ function Stage([string]$v, [string]$prefix = 'paks/') {
 }
 function Boot([string[]]$mods) {
     $cfg = @{ GroupingMod = 'none'; EnabledMods = $mods }
-    $out = (. $block 6>&1 | Out-String)
+    $out = (. $block 6>&1 | Out-String -Width 4000)
     [pscustomobject]@{ out = $out; installed = ($installed -join ',') }
 }
 function Live { @(Get-ChildItem $live -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { Get-Content $_.FullName -Raw }) }
